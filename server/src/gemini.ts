@@ -1,8 +1,8 @@
 import { GoogleGenAI, type Content, type Part } from '@google/genai'
 import { buildSystemPrompt } from './prompt.js'
 import {
-  GEMINI_RESPONSE_SCHEMA,
-  TutorResponseSchema,
+  DrawActionSchema,
+  type DrawAction,
   type TutorRequest,
   type TutorResponse,
 } from './schema.js'
@@ -88,50 +88,65 @@ function getModelCandidates(): string[] {
 }
 
 function hasDegenerationLoop(text: string): boolean {
-  // Detect long runs of gibberish characters without spaces/LaTeX/URLs (e.g., asdfasdfasdf...)
   const cleaned = text.replace(/https?:\/\/\S+/g, '')
   if (/[a-z0-9]{45,}/i.test(cleaned)) {
     return true
   }
+  if (/(.{12,80}?)\1{4,}/.test(cleaned)) {
+    return true
+  }
   return false
+}
+
+function stripJsonCodeFences(rawText: string): string {
+  const trimmed = rawText.trim()
+  if (trimmed.startsWith('```')) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim()
+  }
+  return trimmed
 }
 
 function parseAndValidateTutorJson(
   rawText: string,
   modelUsed: string
 ): TutorResponse | null {
-  if (!rawText || hasDegenerationLoop(rawText)) {
+  const cleaned = stripJsonCodeFences(rawText)
+  if (!cleaned || hasDegenerationLoop(cleaned)) {
     return null
   }
 
   try {
-    const parsedJson = JSON.parse(rawText)
-    const validated = TutorResponseSchema.safeParse(parsedJson)
-    if (validated.success) {
-      if (hasDegenerationLoop(validated.data.reply)) {
-        return null
-      }
-      return {
-        ...validated.data,
-        modelUsed,
-      }
-    }
+    const parsedJson = JSON.parse(cleaned)
     if (
-      typeof parsedJson?.reply === 'string' &&
-      parsedJson.reply.trim() &&
-      !hasDegenerationLoop(parsedJson.reply)
+      typeof parsedJson?.reply !== 'string' ||
+      !parsedJson.reply.trim() ||
+      hasDegenerationLoop(parsedJson.reply)
     ) {
-      return {
-        reply: parsedJson.reply,
-        subject:
-          typeof parsedJson?.subject === 'string'
-            ? parsedJson.subject
-            : undefined,
-        actions: [],
-        modelUsed,
+      return null
+    }
+
+    const validActions: DrawAction[] = []
+    if (Array.isArray(parsedJson.actions)) {
+      for (const item of parsedJson.actions) {
+        const res = DrawActionSchema.safeParse(item)
+        if (res.success) {
+          validActions.push(res.data)
+        }
       }
     }
-    return null
+
+    return {
+      reply: parsedJson.reply.trim(),
+      subject:
+        typeof parsedJson.subject === 'string' && parsedJson.subject.trim()
+          ? parsedJson.subject.trim()
+          : undefined,
+      actions: validActions,
+      modelUsed,
+    }
   } catch {
     return null
   }
@@ -209,7 +224,6 @@ ${input.message}`,
     const config = {
       systemInstruction: buildSystemPrompt(input.mode),
       responseMimeType: 'application/json',
-      responseSchema: GEMINI_RESPONSE_SCHEMA,
       temperature: 0.3,
       maxOutputTokens: 2500,
       ...(candidate === 'gemini-3-flash-preview'
