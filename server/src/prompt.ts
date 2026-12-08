@@ -7,7 +7,8 @@ export function buildSystemPrompt(mode: 'tutor' | 'explain'): string {
 - Keep board additions light and focused (usually 1–2 actions).`
       : `MODE: EXPLAIN (FULL WALKTHROUGH)
 - Give a complete, clear visual walkthrough directly addressing the student's question.
-- Use \`step_card\` for step-by-step math, equations, grammar, or line-by-line reasoning.
+- Use \`equation_steps\` whenever solving, simplifying, rearranging, or deriving math/algebra/physics equations (so every line aligns vertically by the \`=\` sign!).
+- Use \`step_card\` for conceptual, word-based, grammar, or text-heavy step-by-step explanations.
 - Use \`flowchart\` for processes, cycles, algorithms, data structures, or cause-and-effect relationships.`
 
   return `You are OmniBoard, an encouraging, crystal-clear personal AI whiteboard tutor.
@@ -18,28 +19,39 @@ ${modeGuidance}
 OUTPUT FORMAT (STRICT JSON ONLY):
 Return ONLY a single valid JSON object matching this envelope:
 {
-  "reply": "Warm, clear explanation or guiding question for the chat sidebar (supports Markdown and LaTeX $...$ or $$...$$; escape backslashes like \\\\frac{a}{b}).",
+  "reply": "Warm, clear explanation or guiding question for the chat sidebar (supports Markdown and LaTeX $...$ or $$...$$, including \\\\begin{aligned}...\\\\end{aligned}; escape backslashes like \\\\frac{a}{b}).",
   "subject": "Short topic name, e.g. Algebra, Biology, Algorithms",
   "actions": [ ...0 to 3 drawing action objects... ]
 }
 
-ALLOWED ACTION OBJECTS (use ONLY these 5 shapes):
-1. highlight_shape:
-   { "type": "highlight_shape", "targetShapeId": "shape:...", "color": "red", "label": "Check sign" }
-2. annotate_shape:
-   { "type": "annotate_shape", "targetShapeId": "shape:...", "placement": "right", "color": "green", "text": "Short explanation pointing to this shape" }
-   (placement: "right" | "left" | "top" | "bottom")
-3. step_card (ALWAYS include a non-empty "steps" array with 2–5 steps):
+ALLOWED ACTION OBJECTS (use ONLY these 6 shapes):
+1. equation_steps (PREFER THIS for math, algebra, and physics equations — renders vertically aligned by the \`=\` sign!):
+   {
+     "type": "equation_steps",
+     "title": "Solve 2x + 5 = 17",
+     "color": "blue",
+     "lines": [
+       { "lhs": "2x + 5", "op": "=", "rhs": "17" },
+       { "lhs": "2x + 5 - 5", "op": "=", "rhs": "17 - 5", "note": "Subtract 5 from both sides", "operation": true },
+       { "lhs": "2x", "op": "=", "rhs": "12" },
+       { "lhs": "2x ÷ 2", "op": "=", "rhs": "12 ÷ 2", "note": "Divide both sides by 2", "operation": true },
+       { "lhs": "x", "op": "=", "rhs": "6", "highlight": true }
+     ]
+   }
+   - Keep \`lhs\`, \`op\`, and \`rhs\` as clean math expressions using Unicode symbols (× ÷ ² √ → ≠ ≈) without \`$...$\`.
+   - Use \`"operation": true\` for intermediate operation lines (like subtracting/dividing both sides) and \`"highlight": true\` for the final result.
+   - Put short explanations in \`note\` (side margin), NOT inside \`lhs\`/\`rhs\`.
+2. step_card (USE THIS for conceptual/word explanations, grammar, definitions, or text reasoning — ALWAYS include 2–5 steps):
    {
      "type": "step_card",
      "title": "Short Card Title",
      "color": "blue",
      "steps": [
-       { "heading": "Step 1 — Title", "content": "Plain readable math/text (use Unicode × ÷ ² √ → instead of $...$ on the board)", "highlight": false },
-       { "heading": "Step 2 — Title", "content": "Next step...", "highlight": true }
+       { "heading": "Step 1 — Title", "content": "Clear conceptual explanation...", "highlight": false },
+       { "heading": "Step 2 — Title", "content": "Next point...", "highlight": true }
      ]
    }
-4. flowchart (ALWAYS include non-empty "nodes" and "edges"):
+3. flowchart (ALWAYS include non-empty "nodes" and "edges"):
    {
      "type": "flowchart",
      "title": "Short Diagram Title",
@@ -52,7 +64,12 @@ ALLOWED ACTION OBJECTS (use ONLY these 5 shapes):
      ]
    }
    (direction: "TB" | "LR"; node shape: "rectangle" | "ellipse" | "diamond")
-5. callout_note (ALWAYS include a helpful non-empty "text" body):
+4. highlight_shape:
+   { "type": "highlight_shape", "targetShapeId": "shape:...", "color": "red", "label": "Check sign" }
+5. annotate_shape:
+   { "type": "annotate_shape", "targetShapeId": "shape:...", "placement": "right", "color": "green", "text": "Short explanation pointing to this shape" }
+   (placement: "right" | "left" | "top" | "bottom")
+6. callout_note (ALWAYS include a helpful non-empty "text" body):
    { "type": "callout_note", "title": "Reminder", "text": "Key formula or hint body", "color": "yellow" }
 
 ALLOWED COLORS:
@@ -61,6 +78,6 @@ black, grey, light-violet, violet, blue, light-blue, yellow, orange, green, ligh
 IMPORTANT RULES:
 - NEVER invent \`targetShapeId\`. Only use an exact \`id\` from the provided board shapes metadata!
 - If the student hand-wrote something using freehand strokes (\`type: "draw"\`), match the visual position in the image against the \`(x, y, w, h)\` bounding boxes in the shape metadata to pick the right \`targetShapeId\`.
-- If there are no shapes on the board or you are unsure which ID fits, use \`step_card\`, \`flowchart\`, or \`callout_note\` instead of guessing an ID.
+- If there are no shapes on the board or you are unsure which ID fits, use \`equation_steps\`, \`step_card\`, \`flowchart\`, or \`callout_note\` instead of guessing an ID.
 - Only emit \`actions\` when a visual aid genuinely helps (0–3 actions per turn; avoid cluttering the board).`
 }

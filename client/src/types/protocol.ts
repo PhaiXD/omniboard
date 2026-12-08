@@ -54,11 +54,21 @@ export interface FlowchartEdge {
   label?: string
 }
 
+export interface EquationLine {
+  lhs: string
+  op?: string
+  rhs: string
+  note?: string
+  operation?: boolean
+  highlight?: boolean
+}
+
 export interface DrawAction {
   type:
     | 'highlight_shape'
     | 'annotate_shape'
     | 'step_card'
+    | 'equation_steps'
     | 'flowchart'
     | 'callout_note'
   targetShapeId?: string
@@ -69,6 +79,7 @@ export interface DrawAction {
   color?: TldrawColor
   direction?: 'TB' | 'LR'
   steps?: StepItem[]
+  lines?: EquationLine[]
   nodes?: FlowchartNode[]
   edges?: FlowchartEdge[]
 }

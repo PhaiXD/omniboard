@@ -19,22 +19,24 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
         "Let's solve $$x^2 - 5x + 6 = 0$$ by **factoring**!\n\nWe want two numbers that **multiply** to $6$ and **add** to $-5$. I've placed a step card on the board—try checking which pair of factors works before reading Step 3!",
       actions: [
         {
-          type: 'step_card',
+          type: 'equation_steps',
           title: 'Factoring: x² - 5x + 6 = 0',
           color: 'blue',
-          steps: [
+          lines: [
+            { lhs: 'x² - 5x + 6', op: '=', rhs: '0' },
             {
-              heading: 'Step 1 — Identify b and c',
-              content: 'We need two numbers p and q where p × q = 6 and p + q = -5.',
+              lhs: '(x - 2)(x - 3)',
+              op: '=',
+              rhs: '0',
+              note: '(-2)×(-3)=6, (-2)+(-3)=-5',
+              operation: true,
             },
             {
-              heading: 'Step 2 — Test factor pairs of 6',
-              content: '(-2) × (-3) = 6, and (-2) + (-3) = -5 ✓',
+              lhs: 'x',
+              op: '=',
+              rhs: '2  or  3',
+              note: 'Set each factor to 0',
               highlight: true,
-            },
-            {
-              heading: 'Step 3 — Write factored form',
-              content: '(x - 2)(x - 3) = 0  →  x = 2 or x = 3',
             },
           ],
         },

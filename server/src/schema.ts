@@ -92,11 +92,21 @@ export const FlowchartEdgeSchema = z.object({
   label: z.string().optional(),
 })
 
+export const EquationLineSchema = z.object({
+  lhs: z.string().default(''),
+  op: z.string().default('='),
+  rhs: z.string().default(''),
+  note: z.string().optional(),
+  operation: z.boolean().optional(),
+  highlight: z.boolean().optional(),
+})
+
 export const DrawActionSchema = z.object({
   type: z.enum([
     'highlight_shape',
     'annotate_shape',
     'step_card',
+    'equation_steps',
     'flowchart',
     'callout_note',
   ]),
@@ -108,6 +118,7 @@ export const DrawActionSchema = z.object({
   color: SafeColorSchema.optional(),
   direction: z.enum(['TB', 'LR']).catch('TB').optional(),
   steps: z.array(StepItemSchema).optional(),
+  lines: z.array(EquationLineSchema).optional(),
   nodes: z.array(FlowchartNodeSchema).optional(),
   edges: z.array(FlowchartEdgeSchema).optional(),
 })

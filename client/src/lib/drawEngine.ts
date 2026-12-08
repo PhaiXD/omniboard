@@ -500,6 +500,202 @@ export async function executeDrawActions(
         continue
       }
 
+      if (action.type === 'equation_steps' && action.lines && action.lines.length > 0) {
+        const lines = action.lines
+        const baseColor = validColor(action.color || 'blue')
+        const originX = blockCursor.x
+        const originY = blockCursor.y
+
+        const maxLhsLen = Math.max(4, ...lines.map((l) => (l.lhs || '').length))
+        const maxRhsLen = Math.max(4, ...lines.map((l) => (l.rhs || '').length))
+        const lhsW = Math.max(110, Math.min(280, maxLhsLen * 13 + 24))
+        const opW = 40
+        const rhsW = Math.max(110, Math.min(280, maxRhsLen * 13 + 24))
+        const hasNotes = lines.some((l) => Boolean(l.note?.trim()))
+        const noteW = hasNotes ? 215 : 0
+        const noteGap = hasNotes ? 22 : 0
+        const padX = 28
+        const padY = 22
+        const headerH = 44
+
+        const rowHeights = lines.map((line) => {
+          const lhsWrapped = Math.max(1, Math.ceil((line.lhs || '').length / 22))
+          const rhsWrapped = Math.max(1, Math.ceil((line.rhs || '').length / 22))
+          const noteWrapped = line.note
+            ? Math.max(1, Math.ceil(line.note.length / 26))
+            : 1
+          const maxLines = Math.max(lhsWrapped, rhsWrapped, noteWrapped)
+          return Math.max(40, maxLines * 26 + 12)
+        })
+
+        const cardW = padX * 2 + lhsW + opW + rhsW + noteGap + noteW
+        const bodyH = rowHeights.reduce((sum, h) => sum + h, 0)
+        const totalH = padY + headerH + bodyH + padY
+
+        // Background whiteboard card
+        const bgId = createShapeId()
+        editor.createShape({
+          id: bgId,
+          type: 'geo',
+          x: originX,
+          y: originY,
+          meta,
+          props: {
+            geo: 'rectangle',
+            w: cardW,
+            h: totalH,
+            color: baseColor,
+            fill: 'semi',
+            size: 's',
+          },
+        })
+        createdIds.push(bgId)
+
+        // Header title
+        const titleId = createShapeId()
+        editor.createShape({
+          id: titleId,
+          type: 'text',
+          x: originX + padX,
+          y: originY + padY - 2,
+          meta,
+          props: {
+            richText: toRichText(action.title?.trim() || 'Step-by-Step Solution'),
+            color: baseColor,
+            size: 'm',
+            font: 'sans',
+            autoSize: false,
+            w: cardW - padX * 2,
+            textAlign: 'start',
+          },
+        })
+        createdIds.push(titleId)
+
+        const lhsX = originX + padX
+        const opX = lhsX + lhsW
+        const rhsX = opX + opW
+        const noteX = rhsX + rhsW + noteGap
+        let rowY = originY + padY + headerH
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]
+          const rowH = rowHeights[i]
+
+          if (line.highlight) {
+            const hlId = createShapeId()
+            editor.createShape({
+              id: hlId,
+              type: 'geo',
+              x: lhsX - 10,
+              y: rowY - 4,
+              meta,
+              props: {
+                geo: 'rectangle',
+                w: lhsW + opW + rhsW + 20,
+                h: rowH - 2,
+                color: 'light-green',
+                fill: 'solid',
+                size: 's',
+              },
+            })
+            createdIds.push(hlId)
+          }
+
+          const eqColor: TldrawColor = line.operation ? 'blue' : 'black'
+
+          if (line.lhs) {
+            const lhsId = createShapeId()
+            editor.createShape({
+              id: lhsId,
+              type: 'text',
+              x: lhsX,
+              y: rowY,
+              meta,
+              props: {
+                richText: toRichText(line.lhs),
+                color: eqColor,
+                size: 'm',
+                font: 'sans',
+                autoSize: false,
+                w: lhsW,
+                textAlign: 'end',
+              },
+            })
+            createdIds.push(lhsId)
+          }
+
+          if (line.op ?? '=') {
+            const opId = createShapeId()
+            editor.createShape({
+              id: opId,
+              type: 'text',
+              x: opX,
+              y: rowY,
+              meta,
+              props: {
+                richText: toRichText(line.op ?? '='),
+                color: eqColor,
+                size: 'm',
+                font: 'sans',
+                autoSize: false,
+                w: opW,
+                textAlign: 'middle',
+              },
+            })
+            createdIds.push(opId)
+          }
+
+          if (line.rhs) {
+            const rhsId = createShapeId()
+            editor.createShape({
+              id: rhsId,
+              type: 'text',
+              x: rhsX,
+              y: rowY,
+              meta,
+              props: {
+                richText: toRichText(line.rhs),
+                color: eqColor,
+                size: 'm',
+                font: 'sans',
+                autoSize: false,
+                w: rhsW,
+                textAlign: 'start',
+              },
+            })
+            createdIds.push(rhsId)
+          }
+
+          if (line.note?.trim()) {
+            const noteId = createShapeId()
+            editor.createShape({
+              id: noteId,
+              type: 'text',
+              x: noteX,
+              y: rowY + 3,
+              meta,
+              props: {
+                richText: toRichText(`(${line.note.trim()})`),
+                color: line.operation ? 'blue' : 'grey',
+                size: 's',
+                font: 'sans',
+                autoSize: false,
+                w: noteW,
+                textAlign: 'start',
+              },
+            })
+            createdIds.push(noteId)
+          }
+
+          rowY += rowH
+          await sleep(200)
+        }
+
+        blockCursor = { x: originX, y: originY + totalH + 56 }
+        if (createdIds.length > beforeCount) drawnActionsCount++
+        continue
+      }
+
       if (action.type === 'callout_note' && (action.text || action.title)) {
         const fullText = [action.title, action.text].filter(Boolean).join('\n\n')
         const noteId = createShapeId()
