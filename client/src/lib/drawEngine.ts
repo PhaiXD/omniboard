@@ -17,7 +17,76 @@ import {
 
 const AI_META_TAG = 'omniboard-ai'
 
-function cleanCanvasMath(input: string): string {
+const SUPERSCRIPTS: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '+': '⁺',
+  '-': '⁻',
+  '=': '⁼',
+  '(': '⁽',
+  ')': '⁾',
+  n: 'ⁿ',
+  i: 'ⁱ',
+  x: 'ˣ',
+  t: 'ᵗ',
+  k: 'ᵏ',
+}
+
+const SUBSCRIPTS: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+  '+': '₊',
+  '-': '₋',
+  '=': '₌',
+  '(': '₍',
+  ')': '₎',
+  a: 'ₐ',
+  e: 'ₑ',
+  h: 'ₕ',
+  i: 'ᵢ',
+  j: 'ⱼ',
+  k: 'ₖ',
+  l: 'ₗ',
+  m: 'ₘ',
+  n: 'ₙ',
+  o: 'ₒ',
+  p: 'ₚ',
+  r: 'ᵣ',
+  s: 'ₛ',
+  t: 'ₜ',
+  u: 'ᵤ',
+  v: 'ᵥ',
+  x: 'ₓ',
+}
+
+function mapScriptChars(text: string, table: Record<string, string>): string | null {
+  const mapped: string[] = []
+  for (const ch of text) {
+    if (ch === ' ') continue
+    const sub = table[ch]
+    if (!sub) return null
+    mapped.push(sub)
+  }
+  return mapped.length > 0 ? mapped.join('') : null
+}
+
+export function cleanCanvasMath(input: string): string {
   if (!input) return ''
   let s = input
     .replace(/\$\$/g, '')
@@ -26,7 +95,7 @@ function cleanCanvasMath(input: string): string {
 
   for (let i = 0; i < 4; i++) {
     s = s.replace(
-      /\\(?:text|mathrm|mathbf|textbf|mathit|textit|operatorname)\{([^{}]*)\}/g,
+      /\\(?:text|mathrm|mathbf|textbf|mathit|textit|operatorname|vec|hat|overline|bar)\{([^{}]*)\}/g,
       '$1'
     )
   }
@@ -62,7 +131,22 @@ function cleanCanvasMath(input: string): string {
     [/\\pi\b/g, 'π'],
     [/\\phi\b/g, 'φ'],
     [/\\omega\b/g, 'ω'],
+    [/\\Omega\b/g, 'Ω'],
     [/\\sigma\b/g, 'σ'],
+    [/\\Sigma\b/g, 'Σ'],
+    [/\\mu\b/g, 'μ'],
+    [/\\lambda\b/g, 'λ'],
+    [/\\rho\b/g, 'ρ'],
+    [/\\tau\b/g, 'τ'],
+    [/\\eta\b/g, 'η'],
+    [/\\sum\b/g, '∑'],
+    [/\\int\b/g, '∫'],
+    [/\\partial\b/g, '∂'],
+    [/\\nabla\b/g, '∇'],
+    [/\\propto\b/g, '∝'],
+    [/\\equiv\b/g, '≡'],
+    [/\\perp\b/g, '⊥'],
+    [/\\parallel\b/g, '∥'],
     [/\\times\b/g, '×'],
     [/\\cdot\b/g, '·'],
     [/\\div\b/g, '÷'],
@@ -74,19 +158,52 @@ function cleanCanvasMath(input: string): string {
     [/\\rightarrow\b|\\to\b/g, '→'],
     [/\\leftarrow\b/g, '←'],
     [/\\infty\b/g, '∞'],
-    [/\^?\\circ\b/g, '°'],
+    [/\^?\\circ\b|\\degree\b/g, '°'],
     [/\\angle\b/g, '∠'],
     [/\\left\s*/g, ''],
     [/\\right\s*/g, ''],
     [/\\[,;:!]/g, ' '],
-    [/\^\{2\}|\^2\b/g, '²'],
-    [/\^\{3\}|\^3\b/g, '³'],
-    [/\^\{-1\}/g, '⁻¹'],
-    [/\^\{n\}|\^n\b/g, 'ⁿ'],
   ]
   for (const [pattern, rep] of replacements) {
     s = s.replace(pattern, rep)
   }
+
+  // Convert braced & single-char superscripts (e.g. t^2, 10^{-3})
+  s = s.replace(/\^\{([^{}]+)\}/g, (_m, inner: string) => {
+    const mapped = mapScriptChars(inner.trim(), SUPERSCRIPTS)
+    return mapped ?? `^(${inner.trim()})`
+  })
+  s = s.replace(/\^([0-9+\-=()nixtk])\b/g, (_m, ch: string) => {
+    return SUPERSCRIPTS[ch] ?? `^${ch}`
+  })
+
+  // Convert braced & single-char subscripts (e.g. v_0, F_x, H_2O, C_6H_{12}O_6)
+  s = s.replace(/_\{([^{}]+)\}/g, (_m, inner: string) => {
+    const mapped = mapScriptChars(inner.trim(), SUBSCRIPTS)
+    return mapped ?? `_${inner.trim()}`
+  })
+  s = s.replace(/([A-Za-z0-9)])_([0-9+\-aehijklmnoprstuvx])/g, (_m, pre: string, ch: string) => {
+    return `${pre}${SUBSCRIPTS[ch] ?? `_${ch}`}`
+  })
+
+  // ASCII math & arrow shorthands
+  s = s
+    .replace(/<=>/g, '⇔')
+    .replace(/=>/g, '⇒')
+    .replace(/->/g, '→')
+    .replace(/<-/g, '←')
+    .replace(/<=/g, '≤')
+    .replace(/>=/g, '≥')
+    .replace(/!=/g, '≠')
+    .replace(/~=/g, '≈')
+    .replace(/\+\/-/g, '±')
+
+  // Convert '*' multiplication (e.g. 2 * 3 -> 2 × 3, g * sin(θ) -> g · sin(θ), v₀*t -> v₀ · t)
+  s = s.replace(/(\d)\s*\*\s*(?=\d)/g, '$1 × ')
+  s = s.replace(
+    /([A-Za-z0-9)\u2070-\u209F\u0370-\u03FF²³¹⁰])\s*\*\s*(?=[A-Za-z0-9(\u0370-\u03FF√])/g,
+    '$1 · '
+  )
 
   s = s.replace(/\{([^{}]{1,24})\}/g, '$1')
 
@@ -309,7 +426,7 @@ export async function executeDrawActions(
               richText: toRichText(cleanLabel),
               color,
               size: 's',
-              font: 'sans',
+              font: 'draw',
             },
           })
           createdIds.push(labelId)
@@ -375,8 +492,9 @@ export async function executeDrawActions(
             h: boxH,
             color,
             fill: 'semi',
+            dash: 'draw',
             size: 's',
-            font: 'sans',
+            font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
             richText: rich(noteText),
@@ -414,6 +532,7 @@ export async function executeDrawActions(
           props: {
             color,
             size: 'm',
+            dash: 'draw',
             start: { x: 0, y: 0 },
             end: { x: dx * 0.05, y: dy * 0.05 },
             arrowheadEnd: 'arrow',
@@ -470,8 +589,9 @@ export async function executeDrawActions(
             h: headerH,
             color: baseColor,
             fill: 'solid',
+            dash: 'draw',
             size: 'm',
-            font: 'sans',
+            font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
             richText: toRichText(headerTitle),
@@ -504,8 +624,9 @@ export async function executeDrawActions(
               h: stepH,
               color: step.highlight ? 'orange' : baseColor,
               fill: step.highlight ? 'solid' : 'semi',
+              dash: 'draw',
               size: 's',
-              font: 'sans',
+              font: 'draw',
               align: 'start',
               verticalAlign: 'middle',
               richText: toRichText(body),
@@ -576,7 +697,7 @@ export async function executeDrawActions(
               richText: toRichText(cleanTitle.slice(0, 1)),
               color: validColor(action.color || 'black'),
               size: 'l',
-              font: 'sans',
+              font: 'draw',
             },
           })
           createdIds.push(titleId)
@@ -614,8 +735,9 @@ export async function executeDrawActions(
               h: dim.h,
               color: validColor(node.color || action.color || 'blue'),
               fill: 'semi',
+              dash: 'draw',
               size: 's',
-              font: 'sans',
+              font: 'draw',
               align: 'middle',
               verticalAlign: 'middle',
               richText: rich(node.label),
@@ -652,6 +774,8 @@ export async function executeDrawActions(
             props: {
               color: 'black',
               size: 's',
+              dash: 'draw',
+              font: 'draw',
               start: { x: 0, y: 0 },
               end: { x: dx * 0.05, y: dy * 0.05 },
               text: cleanCanvasMath(edge.label || ''),
@@ -684,24 +808,24 @@ export async function executeDrawActions(
 
         const maxLhsLen = Math.max(4, ...cleanedLines.map((l) => l.lhs.length))
         const maxRhsLen = Math.max(4, ...cleanedLines.map((l) => l.rhs.length))
-        const lhsW = Math.max(110, Math.min(280, maxLhsLen * 13 + 24))
+        const lhsW = Math.max(120, Math.min(320, maxLhsLen * 14 + 32))
         const opW = 40
-        const rhsW = Math.max(110, Math.min(280, maxRhsLen * 13 + 24))
+        const rhsW = Math.max(120, Math.min(320, maxRhsLen * 14 + 32))
         const hasNotes = cleanedLines.some((l) => Boolean(l.note))
-        const noteW = hasNotes ? 215 : 0
-        const noteGap = hasNotes ? 22 : 0
+        const noteW = hasNotes ? 255 : 0
+        const noteGap = hasNotes ? 24 : 0
         const padX = 28
         const padY = 22
         const headerH = 44
 
         const rowHeights = cleanedLines.map((line) => {
-          const lhsWrapped = Math.max(1, Math.ceil(line.lhs.length / 22))
-          const rhsWrapped = Math.max(1, Math.ceil(line.rhs.length / 22))
+          const lhsWrapped = Math.max(1, Math.ceil(line.lhs.length / 21))
+          const rhsWrapped = Math.max(1, Math.ceil(line.rhs.length / 21))
           const noteWrapped = line.note
-            ? Math.max(1, Math.ceil(line.note.length / 26))
+            ? Math.max(1, Math.ceil(line.note.length / 20))
             : 1
           const maxLines = Math.max(lhsWrapped, rhsWrapped, noteWrapped)
-          return Math.max(40, maxLines * 26 + 12)
+          return Math.max(46, maxLines * 28 + 18)
         })
 
         const cardW = padX * 2 + lhsW + opW + rhsW + noteGap + noteW
@@ -724,6 +848,7 @@ export async function executeDrawActions(
             h: totalH,
             color: baseColor,
             fill: 'semi',
+            dash: 'draw',
             size: 's',
           },
         })
@@ -750,7 +875,7 @@ export async function executeDrawActions(
             richText: toRichText(cleanTitle.slice(0, 1)),
             color: baseColor,
             size: 'm',
-            font: 'sans',
+            font: 'draw',
             autoSize: false,
             w: cardW - padX * 2,
             textAlign: 'start',
@@ -807,7 +932,7 @@ export async function executeDrawActions(
                 richText: toRichText(line.lhs.slice(0, 1)),
                 color: eqColor,
                 size: 'm',
-                font: 'sans',
+                font: 'draw',
                 autoSize: false,
                 w: lhsW,
                 textAlign: 'end',
@@ -830,7 +955,7 @@ export async function executeDrawActions(
                 richText: toRichText(line.op),
                 color: eqColor,
                 size: 'm',
-                font: 'sans',
+                font: 'draw',
                 autoSize: false,
                 w: opW,
                 textAlign: 'middle',
@@ -853,7 +978,7 @@ export async function executeDrawActions(
                 richText: toRichText(line.rhs.slice(0, 1)),
                 color: eqColor,
                 size: 'm',
-                font: 'sans',
+                font: 'draw',
                 autoSize: false,
                 w: rhsW,
                 textAlign: 'start',
@@ -877,7 +1002,7 @@ export async function executeDrawActions(
                 richText: toRichText(`(${line.note})`),
                 color: line.operation ? 'blue' : 'grey',
                 size: 's',
-                font: 'sans',
+                font: 'draw',
                 autoSize: false,
                 w: noteW,
                 textAlign: 'start',
@@ -909,7 +1034,7 @@ export async function executeDrawActions(
           opts: {
             color?: TldrawColor
             size?: 's' | 'm' | 'l'
-            dash?: 'solid' | 'dashed' | 'dotted'
+            dash?: 'draw' | 'solid' | 'dashed' | 'dotted'
             arrowEnd?: boolean
             bend?: number
             label?: string
@@ -930,7 +1055,8 @@ export async function executeDrawActions(
             props: {
               color: opts.color || 'black',
               size: opts.size || 'm',
-              dash: opts.dash || 'solid',
+              dash: opts.dash || 'draw',
+              font: 'draw',
               start: { x: 0, y: 0 },
               end: { x: dx * 0.02, y: dy * 0.02 },
               bend: bend * 0.02,
@@ -968,7 +1094,7 @@ export async function executeDrawActions(
               richText: rich(text),
               color: opts.color || 'black',
               size: opts.size || 's',
-              font: 'sans',
+              font: 'draw',
               autoSize: false,
               w,
               textAlign: opts.align || 'start',
@@ -1000,6 +1126,7 @@ export async function executeDrawActions(
               h: cardH,
               color: baseColor,
               fill: 'semi',
+              dash: 'draw',
               size: 's',
             },
           })
@@ -1024,7 +1151,7 @@ export async function executeDrawActions(
               richText: toRichText(cleanTitle.slice(0, 1)),
               color: baseColor,
               size: 'm',
-              font: 'sans',
+              font: 'draw',
               autoSize: false,
               w: cardW - 48,
               textAlign: 'start',
@@ -1166,6 +1293,7 @@ export async function executeDrawActions(
               h: r * 2,
               color: baseColor,
               fill: 'none',
+              dash: 'draw',
               size: 'm',
             },
           })
@@ -1355,7 +1483,7 @@ export async function executeDrawActions(
           await createAnimatedSeg(p1.x, p1.y, p2.x, p2.y, {
             color: col,
             size: 'm',
-            dash: seg.dashed ? 'dashed' : 'solid',
+            dash: seg.dashed ? 'dashed' : 'draw',
             arrowEnd: Boolean(seg.arrow),
             label: seg.label,
             duration: 190,
@@ -1387,7 +1515,7 @@ export async function executeDrawActions(
           props: {
             color: validColor(action.color || 'yellow'),
             size: 's',
-            font: 'sans',
+            font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
             richText: rich(fullText),

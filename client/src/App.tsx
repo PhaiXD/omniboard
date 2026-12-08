@@ -26,6 +26,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [capturePref, setCapturePref] = useState<CapturePreference>('auto')
+  const [webSearch, setWebSearch] = useState(true)
   const [captureLabel, setCaptureLabel] = useState('Empty board')
   const [hasAIShapes, setHasAIShapes] = useState(false)
   const [lastAIShapeIds, setLastAIShapeIds] = useState<TLShapeId[]>([])
@@ -95,6 +96,7 @@ export default function App() {
 
         const response = await sendTutorMessage({
           message: text,
+          webSearch,
           history: historyPayload,
           board: snapshot,
         })
@@ -117,6 +119,8 @@ export default function App() {
           subject: response.subject,
           actionsCount: drawnActionsCount,
           createdShapeIds: createdIds,
+          searchQuery: response.searchQuery,
+          sources: response.sources,
         }
         setMessages((prev) => [...prev, aiMsg])
         syncBoardStatus()
@@ -142,7 +146,7 @@ export default function App() {
         setIsLoading(false)
       }
     },
-    [capturePref, isLoading, messages, syncBoardStatus]
+    [capturePref, isLoading, messages, syncBoardStatus, webSearch]
   )
 
   const handleRunDemo = useCallback(
@@ -243,6 +247,8 @@ export default function App() {
             capturePref={capturePref}
             onCapturePrefChange={setCapturePref}
             captureLabel={captureLabel}
+            webSearch={webSearch}
+            onWebSearchChange={setWebSearch}
             isLoading={isLoading}
             health={health}
             onSend={handleSend}

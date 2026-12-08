@@ -6,6 +6,7 @@ import {
   type TutorRequest,
   type TutorResponse,
 } from './schema.js'
+import { searchInternet, type SearchSource } from './search.js'
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview'
 export const DEFAULT_FALLBACK_MODELS = [
@@ -36,12 +37,11 @@ function parseGeminiError(err: unknown): {
   const rawMessage = err instanceof Error ? err.message : String(err)
   let status =
     typeof (err as { status?: unknown })?.status === 'number'
-      ? ((err as { status: number }).status)
+      ? (err as { status: number }).status
       : 500
   let apiStatus = ''
   let cleanMessage = rawMessage
 
-  // @google/genai errors often embed JSON in err.message
   const jsonStart = rawMessage.indexOf('{')
   if (jsonStart >= 0) {
     try {
@@ -111,7 +111,8 @@ function stripJsonCodeFences(rawText: string): string {
 
 function parseAndValidateTutorJson(
   rawText: string,
-  modelUsed: string
+  modelUsed: string,
+  allowSearch: boolean
 ): TutorResponse | null {
   const cleaned = stripJsonCodeFences(rawText)
   if (!cleaned || hasDegenerationLoop(cleaned)) {
@@ -120,6 +121,20 @@ function parseAndValidateTutorJson(
 
   try {
     const parsedJson = JSON.parse(cleaned)
+
+    if (
+      allowSearch &&
+      typeof parsedJson?.searchQuery === 'string' &&
+      parsedJson.searchQuery.trim()
+    ) {
+      return {
+        reply: '',
+        actions: [],
+        searchQuery: parsedJson.searchQuery.trim(),
+        modelUsed,
+      }
+    }
+
     if (
       typeof parsedJson?.reply !== 'string' ||
       !parsedJson.reply.trim() ||
@@ -166,54 +181,13 @@ function salvageReplyFromMalformedJson(rawText: string): string | null {
   return null
 }
 
-export async function askGeminiTutor(input: TutorRequest): Promise<TutorResponse> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim()
-  if (!apiKey) {
-    throw new GeminiApiError('MISSING_API_KEY', 503, 'MISSING_API_KEY')
-  }
-
-  const models = getModelCandidates()
-  const ai = new GoogleGenAI({ apiKey })
-
-  const historyContents: Content[] = input.history.map((msg) => ({
-    role: msg.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: msg.text }],
-  }))
-
-  const board = input.board
-  const boardSummaryText = board
-    ? `BOARD SNAPSHOT:
-- Capture mode: ${board.captureMode}
-- Captured shape count: ${board.shapeCount}
-- Shape metadata (use exact \`id\` for highlight_shape / annotate_shape):
-${JSON.stringify(board.shapes, null, 2)}`
-    : 'BOARD SNAPSHOT: No board data provided.'
-
-  const userParts: Part[] = []
-  if (board?.imageBase64) {
-    userParts.push({
-      inlineData: {
-        mimeType: board.mimeType || 'image/png',
-        data: board.imageBase64,
-      },
-    })
-  }
-
-  userParts.push({
-    text: `${boardSummaryText}
-
-STUDENT MESSAGE:
-${input.message}`,
-  })
-
-  const contents: Content[] = [
-    ...historyContents,
-    {
-      role: 'user',
-      parts: userParts,
-    },
-  ]
-
+async function callGeminiWithFallback(
+  ai: GoogleGenAI,
+  models: string[],
+  contents: Content[],
+  systemInstruction: string,
+  allowSearch: boolean
+): Promise<TutorResponse> {
   let lastParsedError: ReturnType<typeof parseGeminiError> | null = null
   let lastMalformedRawText: string | null = null
 
@@ -222,7 +196,7 @@ ${input.message}`,
     const maxAttempts = idx === 0 ? 2 : 1
 
     const config = {
-      systemInstruction: buildSystemPrompt(input.mode),
+      systemInstruction,
       responseMimeType: 'application/json',
       temperature: 0.3,
       maxOutputTokens: 2500,
@@ -240,7 +214,7 @@ ${input.message}`,
         })
 
         const rawText = response.text?.trim() || ''
-        const valid = parseAndValidateTutorJson(rawText, candidate)
+        const valid = parseAndValidateTutorJson(rawText, candidate, allowSearch)
         if (valid) {
           return valid
         }
@@ -312,11 +286,123 @@ ${input.message}`,
   const errInfo = lastParsedError ?? {
     status: 503,
     code: 'MODEL_UNAVAILABLE',
-    message: 'All configured Gemini models are currently unavailable. Please try again shortly.',
+    message:
+      'All configured Gemini models are currently unavailable. Please try again shortly.',
   }
   throw new GeminiApiError(
     `Gemini models (${models.join(', ')}) are temporarily unavailable: ${errInfo.message}`,
     errInfo.status === 404 ? 503 : errInfo.status,
     errInfo.code
   )
+}
+
+function formatSearchResultsForModel(query: string, sources: SearchSource[]): string {
+  if (sources.length === 0) {
+    return `WEB SEARCH RESULTS for "${query}":
+No results were returned. Answer using your best knowledge and mention clearly if recent real-time verification could not be fetched.`
+  }
+
+  const formatted = sources
+    .map(
+      (s, idx) =>
+        `[${idx + 1}] ${s.title}\nURL: ${s.url}\nSummary: ${s.snippet}`
+    )
+    .join('\n\n')
+
+  return `WEB SEARCH RESULTS for "${query}":
+${formatted}
+
+Now respond with the final JSON object ("reply", "subject", "actions") grounding your facts in these search results. Do NOT include "searchQuery".`
+}
+
+export async function askGeminiTutor(input: TutorRequest): Promise<TutorResponse> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim()
+  if (!apiKey) {
+    throw new GeminiApiError('MISSING_API_KEY', 503, 'MISSING_API_KEY')
+  }
+
+  const models = getModelCandidates()
+  const ai = new GoogleGenAI({ apiKey })
+
+  const historyContents: Content[] = input.history.map((msg) => ({
+    role: msg.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: msg.text }],
+  }))
+
+  const board = input.board
+  const boardSummaryText = board
+    ? `BOARD SNAPSHOT:
+- Capture mode: ${board.captureMode}
+- Captured shape count: ${board.shapeCount}
+- Shape metadata (use exact \`id\` for highlight_shape / annotate_shape):
+${JSON.stringify(board.shapes, null, 2)}`
+    : 'BOARD SNAPSHOT: No board data provided.'
+
+  const userParts: Part[] = []
+  if (board?.imageBase64) {
+    userParts.push({
+      inlineData: {
+        mimeType: board.mimeType || 'image/png',
+        data: board.imageBase64,
+      },
+    })
+  }
+
+  userParts.push({
+    text: `${boardSummaryText}
+
+STUDENT MESSAGE:
+${input.message}`,
+  })
+
+  const contents: Content[] = [
+    ...historyContents,
+    {
+      role: 'user',
+      parts: userParts,
+    },
+  ]
+
+  const allowSearch = input.webSearch !== false
+  const firstPass = await callGeminiWithFallback(
+    ai,
+    models,
+    contents,
+    buildSystemPrompt(input.mode, allowSearch),
+    allowSearch
+  )
+
+  if (!firstPass.searchQuery) {
+    return firstPass
+  }
+
+  const query = firstPass.searchQuery
+  const sources = await searchInternet(query)
+  console.log(`[OmniBoard] Web search for "${query}" -> ${sources.length} sources`)
+
+  const secondPassContents: Content[] = [
+    ...contents,
+    {
+      role: 'model',
+      parts: [{ text: JSON.stringify({ searchQuery: query, reply: '', actions: [] }) }],
+    },
+    {
+      role: 'user',
+      parts: [{ text: formatSearchResultsForModel(query, sources) }],
+    },
+  ]
+
+  const finalResult = await callGeminiWithFallback(
+    ai,
+    models,
+    secondPassContents,
+    buildSystemPrompt(input.mode, false),
+    false
+  )
+
+  return {
+    ...finalResult,
+    searchQuery: query,
+    sources,
+  }
 }

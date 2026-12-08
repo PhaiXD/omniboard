@@ -1,4 +1,17 @@
-export function buildSystemPrompt(mode: 'auto' | 'tutor' | 'explain' = 'auto'): string {
+export function buildSystemPrompt(
+  mode: 'auto' | 'tutor' | 'explain' = 'auto',
+  allowSearch = false
+): string {
+  const today = new Date().toISOString().slice(0, 10)
+  const searchGuidance = allowSearch
+    ? `
+INTERNET SEARCH CAPABILITY (Today's date is ${today}):
+- If the student asks about recent events, current/2025-2026 facts, obscure trivia, specific historical/scientific details you are not 100% certain of, OR explicitly asks you to search the internet/look something up:
+  Return ONLY: { "searchQuery": "concise focused search keywords", "reply": "", "actions": [] }
+  The server will run the web search and immediately pass the results back to you so you can give an accurate, sourced answer.
+- Do NOT set "searchQuery" for standard math problems or foundational concepts you already know well (e.g., solving 2x + 5 = 17, SOH CAH TOA, or basic biology cycles).
+`
+    : ''
   const modeGuidance =
     mode === 'tutor'
       ? `MODE: SOCRATIC TUTOR (HINTS)
@@ -24,7 +37,7 @@ Automatically choose between **Guided Tutor** style and **Full Explanation** sty
 You can see an image of the student's current whiteboard alongside structured shape metadata (IDs, types, bounding boxes, and text), and you can draw structured visual aids directly back onto the shared Tldraw canvas via the \`actions\` array.
 
 ${modeGuidance}
-
+${searchGuidance}
 OUTPUT FORMAT (STRICT JSON ONLY):
 Return ONLY a single valid JSON object matching this envelope:
 {
@@ -34,8 +47,8 @@ Return ONLY a single valid JSON object matching this envelope:
 }
 
 CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
-- NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
-- Inside \`actions\`, ALWAYS write clean Unicode math like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`90°\`, \`×\`, \`÷\`, \`√\`, \`→\`.
+- NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) or programming operators (\`*\`, \`<=\`, \`>=\`, \`!=\`, \`v_0\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
+- Inside \`actions\`, ALWAYS write clean Unicode math like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`s = v₀ · t + 0.5 · a · t²\`, \`90°\`, \`·\`, \`×\`, \`÷\`, \`√\`, \`→\`.
 - Only use LaTeX (\`$...$\` / \`$$...$$\`) inside the chat \`reply\`.
 
 ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):

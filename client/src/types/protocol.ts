@@ -131,11 +131,19 @@ export interface DrawAction {
   vectors?: GeometryVector[]
 }
 
+export interface SearchSource {
+  title: string
+  url: string
+  snippet: string
+}
+
 export interface TutorResponse {
   reply: string
   subject?: string
   actions: DrawAction[]
   modelUsed?: string
+  searchQuery?: string
+  sources?: SearchSource[]
 }
 
 export interface ChatMessage {
@@ -146,6 +154,8 @@ export interface ChatMessage {
   actionsCount?: number
   createdShapeIds?: string[]
   captureMode?: string
+  searchQuery?: string
+  sources?: SearchSource[]
   error?: boolean
 }
 

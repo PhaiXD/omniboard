@@ -69,6 +69,7 @@ export const HistoryMessageSchema = z.object({
 export const TutorRequestSchema = z.object({
   message: z.string().trim().min(1, 'Message cannot be empty'),
   mode: z.enum(['auto', 'tutor', 'explain']).default('auto'),
+  webSearch: z.boolean().default(true),
   history: z.array(HistoryMessageSchema).max(20).default([]),
   board: BoardSnapshotSchema.optional(),
 })
@@ -173,11 +174,19 @@ export const DrawActionSchema = z.object({
   vectors: z.array(GeometryVectorSchema).optional(),
 })
 
+export const SearchSourceSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  snippet: z.string(),
+})
+
 export const TutorResponseSchema = z.object({
   reply: z.string(),
   subject: z.string().optional(),
   actions: z.array(DrawActionSchema).default([]),
   modelUsed: z.string().optional(),
+  searchQuery: z.string().optional(),
+  sources: z.array(SearchSourceSchema).optional(),
 })
 
 export type TutorRequest = z.infer<typeof TutorRequestSchema>

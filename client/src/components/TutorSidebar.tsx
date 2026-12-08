@@ -1,6 +1,8 @@
 import {
   Compass,
+  ExternalLink,
   Eye,
+  Globe,
   GraduationCap,
   Loader2,
   MapPin,
@@ -21,6 +23,8 @@ interface TutorSidebarProps {
   capturePref: CapturePreference
   onCapturePrefChange: (pref: CapturePreference) => void
   captureLabel: string
+  webSearch: boolean
+  onWebSearchChange: (enabled: boolean) => void
   isLoading: boolean
   health: HealthStatus | null
   onSend: (text: string) => void
@@ -47,6 +51,8 @@ export function TutorSidebar({
   capturePref,
   onCapturePrefChange,
   captureLabel,
+  webSearch,
+  onWebSearchChange,
   isLoading,
   health,
   onSend,
@@ -81,9 +87,23 @@ export function TutorSidebar({
             AI Tutor
           </span>
         </div>
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-          Adapts to your question
-        </span>
+        <button
+          type="button"
+          onClick={() => onWebSearchChange(!webSearch)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+            webSearch
+              ? 'bg-sky-50 text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100'
+              : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+          }`}
+          title={
+            webSearch
+              ? 'Web Search is ON — AI can look up current facts online'
+              : 'Web Search is OFF — AI answers from built-in knowledge only'
+          }
+        >
+          <Globe className="h-3 w-3" />
+          {webSearch ? 'Web Search On' : 'Web Search Off'}
+        </button>
       </div>
 
       {/* Message List */}
@@ -211,6 +231,36 @@ export function TutorSidebar({
                           )}
                       </div>
                     )}
+
+                  {!isUser && msg.searchQuery && (
+                    <div className="mt-2 border-t border-slate-100 pt-2">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-sky-700">
+                        <Globe className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          Searched: &ldquo;{msg.searchQuery}&rdquo;
+                        </span>
+                      </div>
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {msg.sources.map((src, idx) => (
+                            <a
+                              key={src.url + idx}
+                              href={src.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex max-w-full items-center gap-1 rounded-md bg-sky-50/80 px-2 py-0.5 text-[10px] font-medium text-sky-800 ring-1 ring-sky-200/80 transition hover:bg-sky-100"
+                              title={src.snippet}
+                            >
+                              <span className="truncate max-w-[180px]">
+                                {src.title}
+                              </span>
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )

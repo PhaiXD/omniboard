@@ -19,6 +19,8 @@ Students can draw, sketch diagrams, or write equations on the Tldraw canvas, cha
    GEMINI_MODEL=gemini-3-flash-preview
    # Optional fallback models if the primary hits temporary 503 demand spikes:
    # GEMINI_FALLBACK_MODELS=gemini-3.5-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite
+   # Optional Tavily key for broader web search (Wikipedia + DuckDuckGo Instant Answer work free with no key):
+   # TAVILY_API_KEY=your_tavily_api_key_here
    PORT=3001
    ```
 3. Start both backend (`:3001`) and frontend (`:5173`):
