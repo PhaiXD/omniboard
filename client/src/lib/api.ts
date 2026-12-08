@@ -26,7 +26,7 @@ export async function fetchHealth(): Promise<HealthStatus> {
 
 export async function sendTutorMessage(payload: {
   message: string
-  mode: TutorMode
+  mode?: TutorMode
   history: Array<{ role: 'user' | 'assistant'; text: string }>
   board: BoardSnapshot
 }): Promise<TutorResponse> {

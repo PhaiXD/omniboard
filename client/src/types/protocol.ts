@@ -1,4 +1,4 @@
-export type TutorMode = 'tutor' | 'explain'
+export type TutorMode = 'auto' | 'tutor' | 'explain'
 
 export type CapturePreference = 'auto' | 'all' | 'selection' | 'viewport'
 
@@ -63,12 +63,44 @@ export interface EquationLine {
   highlight?: boolean
 }
 
+export interface GeometryCallout {
+  target?: string
+  text: string
+  color?: TldrawColor
+  x?: number
+  y?: number
+}
+
+export interface GeometryPoint {
+  id: string
+  x: number
+  y: number
+  label?: string
+}
+
+export interface GeometrySegment {
+  from: string
+  to: string
+  label?: string
+  color?: TldrawColor
+  dashed?: boolean
+  arrow?: boolean
+}
+
+export interface GeometryVector {
+  from: [number, number]
+  to: [number, number]
+  label?: string
+  color?: TldrawColor
+}
+
 export interface DrawAction {
   type:
     | 'highlight_shape'
     | 'annotate_shape'
     | 'step_card'
     | 'equation_steps'
+    | 'geometry_diagram'
     | 'flowchart'
     | 'callout_note'
   targetShapeId?: string
@@ -82,6 +114,21 @@ export interface DrawAction {
   lines?: EquationLine[]
   nodes?: FlowchartNode[]
   edges?: FlowchartEdge[]
+  preset?: 'right_triangle' | 'circle' | 'axes_vectors' | 'polygon'
+  oppositeLabel?: string
+  adjacentLabel?: string
+  hypotenuseLabel?: string
+  angleLabel?: string
+  rightAngleLabel?: string
+  radiusLabel?: string
+  diameterLabel?: string
+  centerLabel?: string
+  xLabel?: string
+  yLabel?: string
+  callouts?: GeometryCallout[]
+  points?: GeometryPoint[]
+  segments?: GeometrySegment[]
+  vectors?: GeometryVector[]
 }
 
 export interface TutorResponse {

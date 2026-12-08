@@ -68,7 +68,7 @@ export const HistoryMessageSchema = z.object({
 
 export const TutorRequestSchema = z.object({
   message: z.string().trim().min(1, 'Message cannot be empty'),
-  mode: z.enum(['tutor', 'explain']).default('tutor'),
+  mode: z.enum(['auto', 'tutor', 'explain']).default('auto'),
   history: z.array(HistoryMessageSchema).max(20).default([]),
   board: BoardSnapshotSchema.optional(),
 })
@@ -101,12 +101,44 @@ export const EquationLineSchema = z.object({
   highlight: z.boolean().optional(),
 })
 
+export const GeometryCalloutSchema = z.object({
+  target: z.string().optional(),
+  text: z.string(),
+  color: SafeColorSchema.optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+})
+
+export const GeometryPointSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  label: z.string().optional(),
+})
+
+export const GeometrySegmentSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  label: z.string().optional(),
+  color: SafeColorSchema.optional(),
+  dashed: z.boolean().optional(),
+  arrow: z.boolean().optional(),
+})
+
+export const GeometryVectorSchema = z.object({
+  from: z.tuple([z.number(), z.number()]),
+  to: z.tuple([z.number(), z.number()]),
+  label: z.string().optional(),
+  color: SafeColorSchema.optional(),
+})
+
 export const DrawActionSchema = z.object({
   type: z.enum([
     'highlight_shape',
     'annotate_shape',
     'step_card',
     'equation_steps',
+    'geometry_diagram',
     'flowchart',
     'callout_note',
   ]),
@@ -121,6 +153,24 @@ export const DrawActionSchema = z.object({
   lines: z.array(EquationLineSchema).optional(),
   nodes: z.array(FlowchartNodeSchema).optional(),
   edges: z.array(FlowchartEdgeSchema).optional(),
+  preset: z
+    .enum(['right_triangle', 'circle', 'axes_vectors', 'polygon'])
+    .catch('right_triangle')
+    .optional(),
+  oppositeLabel: z.string().optional(),
+  adjacentLabel: z.string().optional(),
+  hypotenuseLabel: z.string().optional(),
+  angleLabel: z.string().optional(),
+  rightAngleLabel: z.string().optional(),
+  radiusLabel: z.string().optional(),
+  diameterLabel: z.string().optional(),
+  centerLabel: z.string().optional(),
+  xLabel: z.string().optional(),
+  yLabel: z.string().optional(),
+  callouts: z.array(GeometryCalloutSchema).optional(),
+  points: z.array(GeometryPointSchema).optional(),
+  segments: z.array(GeometrySegmentSchema).optional(),
+  vectors: z.array(GeometryVectorSchema).optional(),
 })
 
 export const TutorResponseSchema = z.object({

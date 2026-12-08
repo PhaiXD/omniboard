@@ -106,4 +106,43 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       }
     },
   },
+  {
+    id: 'trigonometry',
+    label: 'Demo: Trigonometry Triangle',
+    prompt: 'Teach me trigonometry (SOH CAH TOA) with a right triangle diagram.',
+    buildResponse: () => ({
+      subject: 'Trigonometry',
+      reply:
+        "Trigonometry connects the **angles** and **sides** of a right triangle! Take a look at the labeled triangle on the board:\n\n- **Hypotenuse** is always the longest side (across from the $90^\\circ$ angle).\n- **Opposite** is directly across from angle $\\theta$.\n- **Adjacent** sits right next to angle $\\theta$.\n\nUsing **SOH CAH TOA**:\n$$\\sin(\\theta) = \\frac{\\text{Opposite}}{\\text{Hypotenuse}}, \\quad \\cos(\\theta) = \\frac{\\text{Adjacent}}{\\text{Hypotenuse}}, \\quad \\tan(\\theta) = \\frac{\\text{Opposite}}{\\text{Adjacent}}$$",
+      actions: [
+        {
+          type: 'geometry_diagram',
+          preset: 'right_triangle',
+          title: 'Right Triangle & Reference Angle θ',
+          color: 'blue',
+          hypotenuseLabel: 'Hypotenuse (longest side)',
+          oppositeLabel: 'Opposite (across from θ)',
+          adjacentLabel: 'Adjacent (next to θ)',
+          angleLabel: 'θ',
+          rightAngleLabel: '90°',
+        },
+        {
+          type: 'equation_steps',
+          title: 'SOH CAH TOA Ratios',
+          color: 'violet',
+          lines: [
+            { lhs: 'sin(θ)', op: '=', rhs: 'Opposite / Hypotenuse', note: 'SOH' },
+            { lhs: 'cos(θ)', op: '=', rhs: 'Adjacent / Hypotenuse', note: 'CAH' },
+            {
+              lhs: 'tan(θ)',
+              op: '=',
+              rhs: 'Opposite / Adjacent',
+              note: 'TOA',
+              highlight: true,
+            },
+          ],
+        },
+      ],
+    }),
+  },
 ]

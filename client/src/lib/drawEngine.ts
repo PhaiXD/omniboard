@@ -7,10 +7,97 @@ import {
   type TLShapeId,
 } from 'tldraw'
 import type { DrawAction, TldrawColor } from '../types/protocol'
+import {
+  animateHighlightSweep,
+  animatePopBox,
+  animateSlideFade,
+  animateStrokeDraw,
+  animateWriteText,
+} from './animations'
 
 const AI_META_TAG = 'omniboard-ai'
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+function cleanCanvasMath(input: string): string {
+  if (!input) return ''
+  let s = input
+    .replace(/\$\$/g, '')
+    .replace(/\$/g, '')
+    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
+
+  for (let i = 0; i < 4; i++) {
+    s = s.replace(
+      /\\(?:text|mathrm|mathbf|textbf|mathit|textit|operatorname)\{([^{}]*)\}/g,
+      '$1'
+    )
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const next = s.replace(
+      /\\(?:d?frac)\{([^{}]+)\}\{([^{}]+)\}/g,
+      (_m, num: string, den: string) => {
+        const cleanNum = num.trim()
+        const cleanDen = den.trim()
+        const wrapNum = /[+-]\s|\s[+-]/.test(cleanNum) ? `(${cleanNum})` : cleanNum
+        const wrapDen = /[+-]\s|\s[+-]/.test(cleanDen) ? `(${cleanDen})` : cleanDen
+        return `${wrapNum} / ${wrapDen}`
+      }
+    )
+    if (next === s) break
+    s = next
+  }
+
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_m, inner: string) => {
+    const trimmed = inner.trim()
+    return trimmed.length <= 2 ? `√${trimmed}` : `√(${trimmed})`
+  })
+
+  const replacements: Array<[RegExp, string]> = [
+    [/\\(sin|cos|tan|csc|sec|cot|arcsin|arccos|arctan|log|ln|lim)\b/g, '$1'],
+    [/\\theta\b/g, 'θ'],
+    [/\\alpha\b/g, 'α'],
+    [/\\beta\b/g, 'β'],
+    [/\\gamma\b/g, 'γ'],
+    [/\\delta\b/g, 'δ'],
+    [/\\Delta\b/g, 'Δ'],
+    [/\\pi\b/g, 'π'],
+    [/\\phi\b/g, 'φ'],
+    [/\\omega\b/g, 'ω'],
+    [/\\sigma\b/g, 'σ'],
+    [/\\times\b/g, '×'],
+    [/\\cdot\b/g, '·'],
+    [/\\div\b/g, '÷'],
+    [/\\pm\b/g, '±'],
+    [/\\approx\b/g, '≈'],
+    [/\\neq\b|\\ne\b/g, '≠'],
+    [/\\leq\b|\\le\b/g, '≤'],
+    [/\\geq\b|\\ge\b/g, '≥'],
+    [/\\rightarrow\b|\\to\b/g, '→'],
+    [/\\leftarrow\b/g, '←'],
+    [/\\infty\b/g, '∞'],
+    [/\^?\\circ\b/g, '°'],
+    [/\\angle\b/g, '∠'],
+    [/\\left\s*/g, ''],
+    [/\\right\s*/g, ''],
+    [/\\[,;:!]/g, ' '],
+    [/\^\{2\}|\^2\b/g, '²'],
+    [/\^\{3\}|\^3\b/g, '³'],
+    [/\^\{-1\}/g, '⁻¹'],
+    [/\^\{n\}|\^n\b/g, 'ⁿ'],
+  ]
+  for (const [pattern, rep] of replacements) {
+    s = s.replace(pattern, rep)
+  }
+
+  s = s.replace(/\{([^{}]{1,24})\}/g, '$1')
+
+  return s
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .trim()
+}
+
+const rich = (text: string) => toRichText(cleanCanvasMath(text))
 
 function validColor(color?: string): TldrawColor {
   const allowed: Set<string> = new Set([
@@ -99,11 +186,11 @@ function computeCombinedBounds(
   }
 }
 
-export function focusShapes(editor: Editor, ids: TLShapeId[]): void {
-  const bounds = computeCombinedBounds(editor, ids)
-  if (!bounds) return
-
-  // Enforce a minimum viewport target and cap zoom at 100% so small notes don't over-zoom
+export function focusBounds(
+  editor: Editor,
+  bounds: { x: number; y: number; w: number; h: number },
+  duration = 380
+): void {
   const minW = 460
   const minH = 340
   const paddedW = Math.max(bounds.w, minW)
@@ -127,9 +214,15 @@ export function focusShapes(editor: Editor, ids: TLShapeId[]): void {
     {
       inset: 72,
       targetZoom: fitZoom,
-      animation: { duration: 450 },
+      animation: { duration },
     }
   )
+}
+
+export function focusShapes(editor: Editor, ids: TLShapeId[]): void {
+  const bounds = computeCombinedBounds(editor, ids)
+  if (!bounds) return
+  focusBounds(editor, bounds, 450)
 }
 
 export function clearAIDrawings(editor: Editor): number {
@@ -171,18 +264,27 @@ export async function executeDrawActions(
         if (!targetBounds) continue
 
         const pad = 16
+        const boxTarget = {
+          x: targetBounds.x - pad,
+          y: targetBounds.y - pad,
+          w: Math.max(48, targetBounds.w + pad * 2),
+          h: Math.max(48, targetBounds.h + pad * 2),
+        }
+        focusBounds(editor, boxTarget, 300)
+
         const color = validColor(action.color || 'red')
         const boxId = createShapeId()
         editor.createShape({
           id: boxId,
           type: 'geo',
-          x: targetBounds.x - pad,
-          y: targetBounds.y - pad,
+          x: boxTarget.x,
+          y: boxTarget.y,
+          opacity: 0.05,
           meta,
           props: {
             geo: 'rectangle',
-            w: Math.max(48, targetBounds.w + pad * 2),
-            h: Math.max(48, targetBounds.h + pad * 2),
+            w: boxTarget.w,
+            h: boxTarget.h,
             color,
             fill: 'none',
             dash: 'dashed',
@@ -190,27 +292,31 @@ export async function executeDrawActions(
           },
         })
         createdIds.push(boxId)
+        await animatePopBox(editor, boxId, boxTarget, 220)
 
         if (action.label) {
+          const cleanLabel = cleanCanvasMath(action.label)
+          const labelY = boxTarget.y - 30
           const labelId = createShapeId()
           editor.createShape({
             id: labelId,
             type: 'text',
-            x: targetBounds.x - pad,
-            y: targetBounds.y - pad - 30,
+            x: boxTarget.x,
+            y: labelY + 12,
+            opacity: 0.05,
             meta,
             props: {
-              richText: toRichText(action.label),
+              richText: toRichText(cleanLabel),
               color,
               size: 's',
               font: 'sans',
             },
           })
           createdIds.push(labelId)
+          await animateSlideFade(editor, labelId, 'text', labelY, 180, 12)
         }
 
         if (createdIds.length > beforeCount) drawnActionsCount++
-        await sleep(160)
         continue
       }
 
@@ -240,12 +346,28 @@ export async function executeDrawActions(
           boxY = targetBounds.y + targetBounds.h + gap
         }
 
+        focusBounds(
+          editor,
+          {
+            x: Math.min(targetBounds.x, boxX),
+            y: Math.min(targetBounds.y, boxY),
+            w:
+              Math.max(targetBounds.x + targetBounds.w, boxX + boxW) -
+              Math.min(targetBounds.x, boxX),
+            h:
+              Math.max(targetBounds.y + targetBounds.h, boxY + boxH) -
+              Math.min(targetBounds.y, boxY),
+          },
+          320
+        )
+
         const boxId = createShapeId()
         editor.createShape({
           id: boxId,
           type: 'geo',
           x: boxX,
           y: boxY,
+          opacity: 0.05,
           meta,
           props: {
             geo: 'rectangle',
@@ -257,10 +379,11 @@ export async function executeDrawActions(
             font: 'sans',
             align: 'start',
             verticalAlign: 'middle',
-            richText: toRichText(noteText),
+            richText: rich(noteText),
           },
         })
         createdIds.push(boxId)
+        await animatePopBox(editor, boxId, { x: boxX, y: boxY, w: boxW, h: boxH }, 220)
 
         const boxRect = { x: boxX, y: boxY, w: boxW, h: boxH }
         const targetRect = {
@@ -278,25 +401,28 @@ export async function executeDrawActions(
           y: boxRect.y + boxRect.h / 2,
         })
 
+        const dx = endPt.x - startPt.x
+        const dy = endPt.y - startPt.y
         const arrowId = createShapeId()
         editor.createShape({
           id: arrowId,
           type: 'arrow',
           x: startPt.x,
           y: startPt.y,
+          opacity: 0.25,
           meta,
           props: {
             color,
             size: 'm',
             start: { x: 0, y: 0 },
-            end: { x: endPt.x - startPt.x, y: endPt.y - startPt.y },
+            end: { x: dx * 0.05, y: dy * 0.05 },
             arrowheadEnd: 'arrow',
           },
         })
         createdIds.push(arrowId)
+        await animateStrokeDraw(editor, arrowId, dx, dy, 210)
 
         if (createdIds.length > beforeCount) drawnActionsCount++
-        await sleep(180)
         continue
       }
 
@@ -314,14 +440,29 @@ export async function executeDrawActions(
         const originX = blockCursor.x
         let currentY = blockCursor.y
 
-        const headerTitle = action.title?.trim() || 'Step-by-Step Guide'
+        const headerTitle = cleanCanvasMath(
+          action.title?.trim() || 'Step-by-Step Guide'
+        )
         const headerH = 54
+        const stepHeights = steps.map((s) =>
+          estimateTextHeight(`${s.heading}\n${s.content}`, 38, 72)
+        )
+        const estTotalH =
+          headerH + 12 + stepHeights.reduce((a, b) => a + b + 10, 0)
+
+        focusBounds(
+          editor,
+          { x: originX, y: originX === blockCursor.x ? currentY : currentY, w: cardW, h: estTotalH },
+          340
+        )
+
         const headerId = createShapeId()
         editor.createShape({
           id: headerId,
           type: 'geo',
           x: originX,
           y: currentY,
+          opacity: 0.05,
           meta,
           props: {
             geo: 'rectangle',
@@ -337,17 +478,25 @@ export async function executeDrawActions(
           },
         })
         createdIds.push(headerId)
+        await animatePopBox(
+          editor,
+          headerId,
+          { x: originX, y: currentY, w: cardW, h: headerH },
+          210
+        )
         currentY += headerH + 12
 
-        for (const step of steps) {
-          const body = `${step.heading}\n${step.content}`
-          const stepH = estimateTextHeight(body, 38, 72)
+        for (let i = 0; i < steps.length; i++) {
+          const step = steps[i]
+          const body = cleanCanvasMath(`${step.heading}\n${step.content}`)
+          const stepH = stepHeights[i]
           const stepId = createShapeId()
           editor.createShape({
             id: stepId,
             type: 'geo',
             x: originX,
             y: currentY,
+            opacity: 0.05,
             meta,
             props: {
               geo: 'rectangle',
@@ -363,8 +512,13 @@ export async function executeDrawActions(
             },
           })
           createdIds.push(stepId)
+          await animatePopBox(
+            editor,
+            stepId,
+            { x: originX, y: currentY, w: cardW, h: stepH },
+            210
+          )
           currentY += stepH + 10
-          await sleep(220)
         }
 
         blockCursor = { x: originX, y: currentY + 56 }
@@ -385,8 +539,9 @@ export async function executeDrawActions(
 
         const nodeDims = new Map<string, { w: number; h: number }>()
         for (const node of action.nodes) {
-          const w = Math.min(260, Math.max(170, node.label.length * 8 + 48))
-          const h = estimateTextHeight(node.label, 20, 68)
+          const cleanLabel = cleanCanvasMath(node.label)
+          const w = Math.min(260, Math.max(170, cleanLabel.length * 8 + 48))
+          const h = estimateTextHeight(cleanLabel, 20, 68)
           nodeDims.set(node.id, { w, h })
           g.setNode(node.id, { width: w, height: h })
         }
@@ -402,22 +557,30 @@ export async function executeDrawActions(
         const originX = blockCursor.x
         let contentTopY = blockCursor.y
 
+        const graphInfo = g.graph()
+        const graphW = Math.max(360, graphInfo.width || 420)
+        const graphH = Math.max(240, (graphInfo.height || 300) + (action.title ? 48 : 0))
+        focusBounds(editor, { x: originX, y: contentTopY, w: graphW, h: graphH }, 350)
+
         if (action.title) {
+          const cleanTitle = cleanCanvasMath(action.title)
           const titleId = createShapeId()
           editor.createShape({
             id: titleId,
             type: 'text',
             x: originX,
             y: contentTopY,
+            opacity: 0.3,
             meta,
             props: {
-              richText: toRichText(action.title),
+              richText: toRichText(cleanTitle.slice(0, 1)),
               color: validColor(action.color || 'black'),
               size: 'l',
               font: 'sans',
             },
           })
           createdIds.push(titleId)
+          await animateWriteText(editor, titleId, cleanTitle, 200)
           contentTopY += 48
         }
 
@@ -443,6 +606,7 @@ export async function executeDrawActions(
             type: 'geo',
             x,
             y,
+            opacity: 0.05,
             meta,
             props: {
               geo: node.shape || 'rectangle',
@@ -454,11 +618,11 @@ export async function executeDrawActions(
               font: 'sans',
               align: 'middle',
               verticalAlign: 'middle',
-              richText: toRichText(node.label),
+              richText: rich(node.label),
             },
           })
           createdIds.push(nodeId)
-          await sleep(140)
+          await animatePopBox(editor, nodeId, { x, y, w: dim.w, h: dim.h }, 180)
         }
 
         for (const edge of action.edges || []) {
@@ -475,24 +639,27 @@ export async function executeDrawActions(
             y: fromRect.y + fromRect.h / 2,
           })
 
+          const dx = endPt.x - startPt.x
+          const dy = endPt.y - startPt.y
           const edgeId = createShapeId()
           editor.createShape({
             id: edgeId,
             type: 'arrow',
             x: startPt.x,
             y: startPt.y,
+            opacity: 0.25,
             meta,
             props: {
               color: 'black',
               size: 's',
               start: { x: 0, y: 0 },
-              end: { x: endPt.x - startPt.x, y: endPt.y - startPt.y },
-              text: edge.label || '',
+              end: { x: dx * 0.05, y: dy * 0.05 },
+              text: cleanCanvasMath(edge.label || ''),
               arrowheadEnd: 'arrow',
             },
           })
           createdIds.push(edgeId)
-          await sleep(90)
+          await animateStrokeDraw(editor, edgeId, dx, dy, 150)
         }
 
         blockCursor = { x: originX, y: maxBottomY + 64 }
@@ -506,21 +673,30 @@ export async function executeDrawActions(
         const originX = blockCursor.x
         const originY = blockCursor.y
 
-        const maxLhsLen = Math.max(4, ...lines.map((l) => (l.lhs || '').length))
-        const maxRhsLen = Math.max(4, ...lines.map((l) => (l.rhs || '').length))
+        const cleanedLines = lines.map((l) => ({
+          lhs: cleanCanvasMath(l.lhs || ''),
+          op: cleanCanvasMath(l.op ?? '='),
+          rhs: cleanCanvasMath(l.rhs || ''),
+          note: l.note?.trim() ? cleanCanvasMath(l.note.trim()) : '',
+          operation: Boolean(l.operation),
+          highlight: Boolean(l.highlight),
+        }))
+
+        const maxLhsLen = Math.max(4, ...cleanedLines.map((l) => l.lhs.length))
+        const maxRhsLen = Math.max(4, ...cleanedLines.map((l) => l.rhs.length))
         const lhsW = Math.max(110, Math.min(280, maxLhsLen * 13 + 24))
         const opW = 40
         const rhsW = Math.max(110, Math.min(280, maxRhsLen * 13 + 24))
-        const hasNotes = lines.some((l) => Boolean(l.note?.trim()))
+        const hasNotes = cleanedLines.some((l) => Boolean(l.note))
         const noteW = hasNotes ? 215 : 0
         const noteGap = hasNotes ? 22 : 0
         const padX = 28
         const padY = 22
         const headerH = 44
 
-        const rowHeights = lines.map((line) => {
-          const lhsWrapped = Math.max(1, Math.ceil((line.lhs || '').length / 22))
-          const rhsWrapped = Math.max(1, Math.ceil((line.rhs || '').length / 22))
+        const rowHeights = cleanedLines.map((line) => {
+          const lhsWrapped = Math.max(1, Math.ceil(line.lhs.length / 22))
+          const rhsWrapped = Math.max(1, Math.ceil(line.rhs.length / 22))
           const noteWrapped = line.note
             ? Math.max(1, Math.ceil(line.note.length / 26))
             : 1
@@ -532,13 +708,15 @@ export async function executeDrawActions(
         const bodyH = rowHeights.reduce((sum, h) => sum + h, 0)
         const totalH = padY + headerH + bodyH + padY
 
-        // Background whiteboard card
+        focusBounds(editor, { x: originX, y: originY, w: cardW, h: totalH }, 340)
+
         const bgId = createShapeId()
         editor.createShape({
           id: bgId,
           type: 'geo',
           x: originX,
           y: originY,
+          opacity: 0.05,
           meta,
           props: {
             geo: 'rectangle',
@@ -550,17 +728,26 @@ export async function executeDrawActions(
           },
         })
         createdIds.push(bgId)
+        await animatePopBox(
+          editor,
+          bgId,
+          { x: originX, y: originY, w: cardW, h: totalH },
+          220
+        )
 
-        // Header title
+        const cleanTitle = cleanCanvasMath(
+          action.title?.trim() || 'Step-by-Step Solution'
+        )
         const titleId = createShapeId()
         editor.createShape({
           id: titleId,
           type: 'text',
           x: originX + padX,
           y: originY + padY - 2,
+          opacity: 0.3,
           meta,
           props: {
-            richText: toRichText(action.title?.trim() || 'Step-by-Step Solution'),
+            richText: toRichText(cleanTitle.slice(0, 1)),
             color: baseColor,
             size: 'm',
             font: 'sans',
@@ -570,6 +757,7 @@ export async function executeDrawActions(
           },
         })
         createdIds.push(titleId)
+        await animateWriteText(editor, titleId, cleanTitle, 180)
 
         const lhsX = originX + padX
         const opX = lhsX + lhsW
@@ -577,21 +765,23 @@ export async function executeDrawActions(
         const noteX = rhsX + rhsW + noteGap
         let rowY = originY + padY + headerH
 
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i]
+        for (let i = 0; i < cleanedLines.length; i++) {
+          const line = cleanedLines[i]
           const rowH = rowHeights[i]
 
           if (line.highlight) {
+            const targetW = lhsW + opW + rhsW + 20
             const hlId = createShapeId()
             editor.createShape({
               id: hlId,
               type: 'geo',
               x: lhsX - 10,
               y: rowY - 4,
+              opacity: 0.2,
               meta,
               props: {
                 geo: 'rectangle',
-                w: lhsW + opW + rhsW + 20,
+                w: 12,
                 h: rowH - 2,
                 color: 'light-green',
                 fill: 'solid',
@@ -599,6 +789,7 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(hlId)
+            await animateHighlightSweep(editor, hlId, targetW, 240)
           }
 
           const eqColor: TldrawColor = line.operation ? 'blue' : 'black'
@@ -610,9 +801,10 @@ export async function executeDrawActions(
               type: 'text',
               x: lhsX,
               y: rowY,
+              opacity: 0.3,
               meta,
               props: {
-                richText: toRichText(line.lhs),
+                richText: toRichText(line.lhs.slice(0, 1)),
                 color: eqColor,
                 size: 'm',
                 font: 'sans',
@@ -622,18 +814,20 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(lhsId)
+            await animateWriteText(editor, lhsId, line.lhs, 130)
           }
 
-          if (line.op ?? '=') {
+          if (line.op) {
             const opId = createShapeId()
             editor.createShape({
               id: opId,
               type: 'text',
               x: opX,
-              y: rowY,
+              y: rowY + 8,
+              opacity: 0.05,
               meta,
               props: {
-                richText: toRichText(line.op ?? '='),
+                richText: toRichText(line.op),
                 color: eqColor,
                 size: 'm',
                 font: 'sans',
@@ -643,6 +837,7 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(opId)
+            await animateSlideFade(editor, opId, 'text', rowY, 90, 8)
           }
 
           if (line.rhs) {
@@ -652,9 +847,10 @@ export async function executeDrawActions(
               type: 'text',
               x: rhsX,
               y: rowY,
+              opacity: 0.3,
               meta,
               props: {
-                richText: toRichText(line.rhs),
+                richText: toRichText(line.rhs.slice(0, 1)),
                 color: eqColor,
                 size: 'm',
                 font: 'sans',
@@ -664,18 +860,21 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(rhsId)
+            await animateWriteText(editor, rhsId, line.rhs, 130)
           }
 
-          if (line.note?.trim()) {
+          if (line.note) {
+            const noteY = rowY + 3
             const noteId = createShapeId()
             editor.createShape({
               id: noteId,
               type: 'text',
               x: noteX,
-              y: rowY + 3,
+              y: noteY + 10,
+              opacity: 0.05,
               meta,
               props: {
-                richText: toRichText(`(${line.note.trim()})`),
+                richText: toRichText(`(${line.note})`),
                 color: line.operation ? 'blue' : 'grey',
                 size: 's',
                 font: 'sans',
@@ -685,10 +884,10 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(noteId)
+            await animateSlideFade(editor, noteId, 'text', noteY, 130, 10)
           }
 
           rowY += rowH
-          await sleep(200)
         }
 
         blockCursor = { x: originX, y: originY + totalH + 56 }
@@ -696,14 +895,494 @@ export async function executeDrawActions(
         continue
       }
 
+      if (action.type === 'geometry_diagram') {
+        const preset = action.preset || 'right_triangle'
+        const baseColor = validColor(action.color || 'blue')
+        const originX = blockCursor.x
+        const originY = blockCursor.y
+
+        const createAnimatedSeg = async (
+          x1: number,
+          y1: number,
+          x2: number,
+          y2: number,
+          opts: {
+            color?: TldrawColor
+            size?: 's' | 'm' | 'l'
+            dash?: 'solid' | 'dashed' | 'dotted'
+            arrowEnd?: boolean
+            bend?: number
+            label?: string
+            duration?: number
+          } = {}
+        ) => {
+          const dx = x2 - x1
+          const dy = y2 - y1
+          const bend = opts.bend ?? 0
+          const id = createShapeId()
+          editor.createShape({
+            id,
+            type: 'arrow',
+            x: x1,
+            y: y1,
+            opacity: 0.25,
+            meta,
+            props: {
+              color: opts.color || 'black',
+              size: opts.size || 'm',
+              dash: opts.dash || 'solid',
+              start: { x: 0, y: 0 },
+              end: { x: dx * 0.02, y: dy * 0.02 },
+              bend: bend * 0.02,
+              arrowheadStart: 'none',
+              arrowheadEnd: opts.arrowEnd ? 'arrow' : 'none',
+              text: opts.label ? cleanCanvasMath(opts.label) : '',
+            },
+          })
+          createdIds.push(id)
+          await animateStrokeDraw(editor, id, dx, dy, opts.duration ?? 210, bend)
+          return id
+        }
+
+        const createAnimatedLabel = async (
+          x: number,
+          y: number,
+          w: number,
+          text: string,
+          opts: {
+            color?: TldrawColor
+            size?: 's' | 'm' | 'l'
+            align?: 'start' | 'middle' | 'end'
+            duration?: number
+          } = {}
+        ) => {
+          const id = createShapeId()
+          editor.createShape({
+            id,
+            type: 'text',
+            x,
+            y: y + 10,
+            opacity: 0.05,
+            meta,
+            props: {
+              richText: rich(text),
+              color: opts.color || 'black',
+              size: opts.size || 's',
+              font: 'sans',
+              autoSize: false,
+              w,
+              textAlign: opts.align || 'start',
+            },
+          })
+          createdIds.push(id)
+          await animateSlideFade(editor, id, 'text', y, opts.duration ?? 150, 10)
+          return id
+        }
+
+        const createCardFrame = async (
+          cardW: number,
+          cardH: number,
+          defaultTitle: string
+        ) => {
+          focusBounds(editor, { x: originX, y: originY, w: cardW, h: cardH }, 340)
+
+          const bgId = createShapeId()
+          editor.createShape({
+            id: bgId,
+            type: 'geo',
+            x: originX,
+            y: originY,
+            opacity: 0.05,
+            meta,
+            props: {
+              geo: 'rectangle',
+              w: cardW,
+              h: cardH,
+              color: baseColor,
+              fill: 'semi',
+              size: 's',
+            },
+          })
+          createdIds.push(bgId)
+          await animatePopBox(
+            editor,
+            bgId,
+            { x: originX, y: originY, w: cardW, h: cardH },
+            220
+          )
+
+          const cleanTitle = cleanCanvasMath(action.title?.trim() || defaultTitle)
+          const titleId = createShapeId()
+          editor.createShape({
+            id: titleId,
+            type: 'text',
+            x: originX + 24,
+            y: originY + 18,
+            opacity: 0.3,
+            meta,
+            props: {
+              richText: toRichText(cleanTitle.slice(0, 1)),
+              color: baseColor,
+              size: 'm',
+              font: 'sans',
+              autoSize: false,
+              w: cardW - 48,
+              textAlign: 'start',
+            },
+          })
+          createdIds.push(titleId)
+          await animateWriteText(editor, titleId, cleanTitle, 170)
+        }
+
+        if (preset === 'right_triangle') {
+          const cardW = 620
+          const cardH = 400
+          await createCardFrame(cardW, cardH, 'Right Triangle Diagram')
+
+          const Ax = originX + 145
+          const Ay = originY + 310
+          const Cx = originX + 410
+          const Cy = originY + 310
+          const Bx = originX + 410
+          const By = originY + 105
+
+          const findCallout = (key: string) =>
+            action.callouts?.find((c) => c.target?.toLowerCase() === key)?.text
+          const hypText =
+            action.hypotenuseLabel || findCallout('hypotenuse') || 'Hypotenuse'
+          const oppText =
+            action.oppositeLabel || findCallout('opposite') || 'Opposite'
+          const adjText =
+            action.adjacentLabel || findCallout('adjacent') || 'Adjacent'
+          const thetaText = action.angleLabel || findCallout('angle') || 'θ'
+          const rightText =
+            action.rightAngleLabel || findCallout('right_angle') || '90°'
+
+          await createAnimatedSeg(Ax, Ay, Cx, Cy, { color: 'green', size: 'm', duration: 220 })
+          await createAnimatedSeg(Cx, Cy, Bx, By, { color: 'red', size: 'm', duration: 220 })
+          await createAnimatedSeg(Ax, Ay, Bx, By, { color: 'blue', size: 'm', duration: 240 })
+
+          const sq = 22
+          await createAnimatedSeg(Cx - sq, Cy, Cx - sq, Cy - sq, {
+            color: 'grey',
+            size: 's',
+            duration: 100,
+          })
+          await createAnimatedSeg(Cx - sq, Cy - sq, Cx, Cy - sq, {
+            color: 'grey',
+            size: 's',
+            duration: 100,
+          })
+          await createAnimatedLabel(Cx - 56, Cy - 28, 34, rightText, {
+            color: 'grey',
+            size: 's',
+            align: 'end',
+            duration: 110,
+          })
+
+          await createAnimatedSeg(Ax + 44, Ay, Ax + 35, Ay - 27, {
+            color: 'violet',
+            size: 's',
+            bend: 6,
+            duration: 130,
+          })
+          await createAnimatedLabel(Ax + 48, Ay - 30, 60, thetaText, {
+            color: 'violet',
+            size: 'm',
+            align: 'start',
+            duration: 110,
+          })
+
+          const hypMidX = (Ax + Bx) / 2
+          const hypMidY = (Ay + By) / 2
+          await createAnimatedSeg(originX + 198, hypMidY - 52, hypMidX - 10, hypMidY - 8, {
+            color: 'blue',
+            size: 's',
+            arrowEnd: true,
+            duration: 160,
+          })
+          await createAnimatedLabel(originX + 20, hypMidY - 70, 175, hypText, {
+            color: 'blue',
+            size: 's',
+            align: 'end',
+            duration: 130,
+          })
+
+          const oppMidX = Cx
+          const oppMidY = (Cy + By) / 2
+          await createAnimatedSeg(oppMidX + 42, oppMidY, oppMidX + 8, oppMidY, {
+            color: 'red',
+            size: 's',
+            arrowEnd: true,
+            duration: 160,
+          })
+          await createAnimatedLabel(oppMidX + 46, oppMidY - 14, 155, oppText, {
+            color: 'red',
+            size: 's',
+            align: 'start',
+            duration: 130,
+          })
+
+          const adjMidX = (Ax + Cx) / 2
+          const adjMidY = Cy
+          await createAnimatedSeg(adjMidX, adjMidY + 30, adjMidX, adjMidY + 8, {
+            color: 'green',
+            size: 's',
+            arrowEnd: true,
+            duration: 160,
+          })
+          await createAnimatedLabel(adjMidX - 110, adjMidY + 34, 220, adjText, {
+            color: 'green',
+            size: 's',
+            align: 'middle',
+            duration: 130,
+          })
+
+          blockCursor = { x: originX, y: originY + cardH + 56 }
+          if (createdIds.length > beforeCount) drawnActionsCount++
+          continue
+        }
+
+        if (preset === 'circle') {
+          const cardW = 540
+          const cardH = 380
+          await createCardFrame(cardW, cardH, 'Circle Diagram')
+
+          const r = 105
+          const cx = originX + cardW / 2
+          const cy = originY + 215
+
+          const circleId = createShapeId()
+          editor.createShape({
+            id: circleId,
+            type: 'geo',
+            x: cx - r,
+            y: cy - r,
+            opacity: 0.05,
+            meta,
+            props: {
+              geo: 'ellipse',
+              w: r * 2,
+              h: r * 2,
+              color: baseColor,
+              fill: 'none',
+              size: 'm',
+            },
+          })
+          createdIds.push(circleId)
+          await animatePopBox(
+            editor,
+            circleId,
+            { x: cx - r, y: cy - r, w: r * 2, h: r * 2 },
+            260
+          )
+
+          const dotId = createShapeId()
+          editor.createShape({
+            id: dotId,
+            type: 'geo',
+            x: cx - 5,
+            y: cy - 5,
+            meta,
+            props: {
+              geo: 'ellipse',
+              w: 10,
+              h: 10,
+              color: 'black',
+              fill: 'solid',
+              size: 's',
+            },
+          })
+          createdIds.push(dotId)
+
+          if (action.centerLabel) {
+            await createAnimatedLabel(cx - 28, cy - 28, 30, action.centerLabel, {
+              color: 'black',
+              size: 's',
+              align: 'end',
+              duration: 110,
+            })
+          }
+
+          await createAnimatedSeg(cx, cy, cx + r, cy, {
+            color: 'blue',
+            size: 'm',
+            duration: 210,
+          })
+          await createAnimatedSeg(cx + r + 28, cy, cx + r / 2, cy + 4, {
+            color: 'blue',
+            size: 's',
+            arrowEnd: true,
+            duration: 150,
+          })
+          await createAnimatedLabel(cx + r + 32, cy - 12, 120, action.radiusLabel || 'r', {
+            color: 'blue',
+            size: 's',
+            align: 'start',
+            duration: 130,
+          })
+
+          if (action.diameterLabel) {
+            await createAnimatedSeg(cx - r, cy + 36, cx + r, cy + 36, {
+              color: 'green',
+              size: 's',
+              dash: 'dashed',
+              duration: 210,
+            })
+            await createAnimatedLabel(cx - 80, cy + r + 16, 160, action.diameterLabel, {
+              color: 'green',
+              size: 's',
+              align: 'middle',
+              duration: 130,
+            })
+          }
+
+          blockCursor = { x: originX, y: originY + cardH + 56 }
+          if (createdIds.length > beforeCount) drawnActionsCount++
+          continue
+        }
+
+        if (preset === 'axes_vectors') {
+          const cardW = 540
+          const cardH = 400
+          await createCardFrame(cardW, cardH, 'Vector Diagram')
+
+          const vectors = action.vectors || []
+          const xs = [0, ...vectors.flatMap((v) => [v.from[0], v.to[0]])]
+          const ys = [0, ...vectors.flatMap((v) => [v.from[1], v.to[1]])]
+          const minX = Math.min(...xs)
+          const maxX = Math.max(...xs, 1)
+          const minY = Math.min(...ys)
+          const maxY = Math.max(...ys, 1)
+          const padLeft = 75
+          const padTop = 75
+          const plotW = cardW - 150
+          const plotH = cardH - 135
+          const spanX = Math.max(1, maxX - minX)
+          const spanY = Math.max(1, maxY - minY)
+          const scale = Math.min(plotW / spanX, plotH / spanY)
+
+          const toCanvas = (vx: number, vy: number) => ({
+            x: originX + padLeft + (vx - minX) * scale,
+            y: originY + padTop + plotH - (vy - minY) * scale,
+          })
+
+          const originPt = toCanvas(0, 0)
+          await createAnimatedSeg(
+            originX + padLeft - 15,
+            originPt.y,
+            originX + padLeft + plotW + 20,
+            originPt.y,
+            { color: 'grey', size: 's', arrowEnd: true, duration: 170 }
+          )
+          await createAnimatedSeg(
+            originPt.x,
+            originY + padTop + plotH + 15,
+            originPt.x,
+            originY + padTop - 15,
+            { color: 'grey', size: 's', arrowEnd: true, duration: 170 }
+          )
+          await createAnimatedLabel(
+            originX + padLeft + plotW + 24,
+            originPt.y - 12,
+            40,
+            action.xLabel || 'x',
+            { color: 'grey', size: 's', duration: 90 }
+          )
+          await createAnimatedLabel(
+            originPt.x - 16,
+            originY + padTop - 36,
+            40,
+            action.yLabel || 'y',
+            { color: 'grey', size: 's', align: 'middle', duration: 90 }
+          )
+
+          for (const vec of vectors) {
+            const p1 = toCanvas(vec.from[0], vec.from[1])
+            const p2 = toCanvas(vec.to[0], vec.to[1])
+            const col = validColor(vec.color || 'blue')
+            await createAnimatedSeg(p1.x, p1.y, p2.x, p2.y, {
+              color: col,
+              size: 'm',
+              arrowEnd: true,
+              duration: 210,
+            })
+            if (vec.label) {
+              const midX = (p1.x + p2.x) / 2
+              const midY = (p1.y + p2.y) / 2
+              await createAnimatedLabel(midX + 8, midY - 24, 140, vec.label, {
+                color: col,
+                size: 's',
+                duration: 120,
+              })
+            }
+          }
+
+          blockCursor = { x: originX, y: originY + cardH + 56 }
+          if (createdIds.length > beforeCount) drawnActionsCount++
+          continue
+        }
+
+        const cardW = 540
+        const cardH = 380
+        await createCardFrame(cardW, cardH, 'Geometry Diagram')
+
+        const ptsMap = new Map<string, { x: number; y: number; label?: string }>()
+        const innerX = originX + 70
+        const innerY = originY + 75
+        const innerW = cardW - 140
+        const innerH = cardH - 135
+
+        for (const p of action.points || []) {
+          const cx = innerX + (p.x / 100) * innerW
+          const cy = innerY + ((100 - p.y) / 100) * innerH
+          ptsMap.set(p.id, { x: cx, y: cy, label: p.label })
+          if (p.label) {
+            await createAnimatedLabel(cx - 18, cy - 26, 40, p.label, {
+              color: 'black',
+              size: 's',
+              align: 'middle',
+              duration: 100,
+            })
+          }
+        }
+
+        for (const seg of action.segments || []) {
+          const p1 = ptsMap.get(seg.from)
+          const p2 = ptsMap.get(seg.to)
+          if (!p1 || !p2) continue
+          const col = validColor(seg.color || 'blue')
+          await createAnimatedSeg(p1.x, p1.y, p2.x, p2.y, {
+            color: col,
+            size: 'm',
+            dash: seg.dashed ? 'dashed' : 'solid',
+            arrowEnd: Boolean(seg.arrow),
+            label: seg.label,
+            duration: 190,
+          })
+        }
+
+        blockCursor = { x: originX, y: originY + cardH + 56 }
+        if (createdIds.length > beforeCount) drawnActionsCount++
+        continue
+      }
+
       if (action.type === 'callout_note' && (action.text || action.title)) {
         const fullText = [action.title, action.text].filter(Boolean).join('\n\n')
+        const targetY = blockCursor.y
+        focusBounds(
+          editor,
+          { x: blockCursor.x, y: targetY, w: 220, h: 220 },
+          300
+        )
+
         const noteId = createShapeId()
         editor.createShape({
           id: noteId,
           type: 'note',
           x: blockCursor.x,
-          y: blockCursor.y,
+          y: targetY + 16,
+          opacity: 0.05,
           meta,
           props: {
             color: validColor(action.color || 'yellow'),
@@ -711,20 +1390,20 @@ export async function executeDrawActions(
             font: 'sans',
             align: 'start',
             verticalAlign: 'middle',
-            richText: toRichText(fullText),
+            richText: rich(fullText),
           },
         })
         createdIds.push(noteId)
+        await animateSlideFade(editor, noteId, 'note', targetY, 210, 16)
         blockCursor = { x: blockCursor.x, y: blockCursor.y + 240 }
         if (createdIds.length > beforeCount) drawnActionsCount++
-        await sleep(160)
       }
     } catch (err) {
       console.warn('[OmniBoard] Failed to draw action:', action.type, err)
     }
   }
 
-  if (createdIds.length > 0) {
+  if (createdIds.length > 0 && drawnActionsCount > 1) {
     focusShapes(editor, createdIds)
   }
 

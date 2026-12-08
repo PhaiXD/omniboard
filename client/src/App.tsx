@@ -18,7 +18,6 @@ import type {
   CapturePreference,
   ChatMessage,
   HealthStatus,
-  TutorMode,
 } from './types/protocol'
 
 export default function App() {
@@ -26,7 +25,6 @@ export default function App() {
   const [editorReady, setEditorReady] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [mode, setMode] = useState<TutorMode>('tutor')
   const [capturePref, setCapturePref] = useState<CapturePreference>('auto')
   const [captureLabel, setCaptureLabel] = useState('Empty board')
   const [hasAIShapes, setHasAIShapes] = useState(false)
@@ -97,7 +95,6 @@ export default function App() {
 
         const response = await sendTutorMessage({
           message: text,
-          mode,
           history: historyPayload,
           board: snapshot,
         })
@@ -145,7 +142,7 @@ export default function App() {
         setIsLoading(false)
       }
     },
-    [capturePref, isLoading, messages, mode, syncBoardStatus]
+    [capturePref, isLoading, messages, syncBoardStatus]
   )
 
   const handleRunDemo = useCallback(
@@ -243,8 +240,6 @@ export default function App() {
         {sidebarOpen && (
           <TutorSidebar
             messages={messages}
-            mode={mode}
-            onModeChange={setMode}
             capturePref={capturePref}
             onCapturePrefChange={setCapturePref}
             captureLabel={captureLabel}
