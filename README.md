@@ -16,7 +16,9 @@ Students can draw, sketch diagrams, or write equations on the Tldraw canvas, cha
 2. Create a `.env` file in the project root (copy `.env.example`):
    ```env
    GEMINI_API_KEY=your_gemini_api_key_here
-   GEMINI_MODEL=gemini-2.5-flash
+   GEMINI_MODEL=gemini-3-flash-preview
+   # Optional fallback models if the primary hits temporary 503 demand spikes:
+   # GEMINI_FALLBACK_MODELS=gemini-3.5-flash,gemini-flash-lite-latest,gemini-3.5-flash-lite
    PORT=3001
    ```
 3. Start both backend (`:3001`) and frontend (`:5173`):

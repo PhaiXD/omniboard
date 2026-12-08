@@ -103,7 +103,7 @@ export default function App() {
         })
 
         const turnId = crypto.randomUUID()
-        const { createdIds } = await executeDrawActions(
+        const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions || [],
           turnId
@@ -118,7 +118,7 @@ export default function App() {
           role: 'assistant',
           text: response.reply,
           subject: response.subject,
-          actionsCount: response.actions?.length || 0,
+          actionsCount: drawnActionsCount,
           createdShapeIds: createdIds,
         }
         setMessages((prev) => [...prev, aiMsg])
@@ -165,7 +165,7 @@ export default function App() {
 
         const response = scenario.buildResponse(editor)
         const turnId = crypto.randomUUID()
-        const { createdIds } = await executeDrawActions(
+        const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions,
           turnId
@@ -181,7 +181,7 @@ export default function App() {
             role: 'assistant',
             text: response.reply,
             subject: response.subject,
-            actionsCount: response.actions.length,
+            actionsCount: drawnActionsCount,
             createdShapeIds: createdIds,
           },
         ])

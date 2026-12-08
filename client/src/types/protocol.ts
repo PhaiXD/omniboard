@@ -77,6 +77,7 @@ export interface TutorResponse {
   reply: string
   subject?: string
   actions: DrawAction[]
+  modelUsed?: string
 }
 
 export interface ChatMessage {

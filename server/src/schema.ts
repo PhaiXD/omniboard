@@ -92,6 +92,7 @@ export const TutorResponseSchema = z.object({
   reply: z.string(),
   subject: z.string().optional(),
   actions: z.array(DrawActionSchema).default([]),
+  modelUsed: z.string().optional(),
 })
 
 export type TutorRequest = z.infer<typeof TutorRequestSchema>

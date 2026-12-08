@@ -3,7 +3,11 @@ import path from 'node:path'
 import cors from 'cors'
 import dotenv from 'dotenv'
 import express from 'express'
-import { askGeminiTutor } from './gemini.js'
+import {
+  askGeminiTutor,
+  DEFAULT_GEMINI_MODEL,
+  GeminiApiError,
+} from './gemini.js'
 import { TutorRequestSchema } from './schema.js'
 
 const envCandidates = [
@@ -27,7 +31,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     hasApiKey: Boolean(apiKey && apiKey !== 'your_gemini_api_key_here'),
-    model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+    model: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
   })
 })
 
@@ -54,6 +58,14 @@ app.post('/api/tutor', async (req, res) => {
     const result = await askGeminiTutor(parsed.data)
     res.json(result)
   } catch (err) {
+    if (err instanceof GeminiApiError) {
+      console.error(`[POST /api/tutor] ${err.code} (${err.status}):`, err.message)
+      res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+      })
+      return
+    }
     const message = err instanceof Error ? err.message : 'Unknown Gemini API error'
     console.error('[POST /api/tutor] Error:', message)
     res.status(500).json({
