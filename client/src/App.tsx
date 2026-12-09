@@ -25,8 +25,18 @@ import {
   focusShapes,
   getAIShapeIds,
 } from './lib/drawEngine'
+import {
+  applyImportedStudyPayload,
+  parseStudyFile,
+  type ImportedStudyPayload,
+} from './lib/importStudyFile'
 import { insertImageFileOntoBoard } from './lib/insertImage'
-import { addNextPaperPage, ensurePaperPages } from './lib/paperMode'
+import {
+  addNextPaperPage,
+  ensurePaperPages,
+  installPaperModeGuards,
+  isPointInsidePaper,
+} from './lib/paperMode'
 import { loadAISettings, saveAISettings } from './lib/settings'
 import {
   createDocumentRecord,
@@ -35,6 +45,7 @@ import {
 } from './lib/storage'
 import type {
   AISettings,
+  AppTheme,
   CapturePreference,
   ChatMessage,
   ChatSession,
@@ -45,14 +56,37 @@ import type {
   WorkspaceFolder,
 } from './types/protocol'
 
+const THEME_STORAGE_KEY = 'omniboard_theme_v1'
+const TLDRAW_COMPONENTS = { PageMenu: null }
+const NON_CREATION_TOOLS = new Set([
+  'select',
+  'hand',
+  'zoom',
+  'eraser',
+  'laser',
+])
+
+function loadInitialTheme(): AppTheme {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
 export default function App() {
   const editorRef = useRef<Editor | null>(null)
+  const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
+  const toastTimerRef = useRef<number | null>(null)
+
   const [editorReady, setEditorReady] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [aiSettings, setAiSettings] = useState<AISettings>(() => loadAISettings())
+  const [theme, setTheme] = useState<AppTheme>(() => loadInitialTheme())
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [paperToast, setPaperToast] = useState<string | null>(null)
 
   // Workspace Folders & Documents (Whiteboard or Paper)
   const [folders, setFolders] = useState<WorkspaceFolder[]>(() =>
@@ -85,12 +119,24 @@ export default function App() {
 
   const [capturePref, setCapturePref] = useState<CapturePreference>('auto')
   const [captureLabel, setCaptureLabel] = useState('Empty board')
-  const [webSearch, setWebSearch] = useState(true)
   const [hasAIShapes, setHasAIShapes] = useState(false)
   const [selectedCount, setSelectedCount] = useState(0)
   const [isGridMode, setIsGridMode] = useState(false)
   const [lastAIShapeIds, setLastAIShapeIds] = useState<TLShapeId[]>([])
   const [isLoading, setIsLoading] = useState(false)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme)
+    } catch {
+      // ignore storage errors
+    }
+    const editor = editorRef.current
+    if (editor && editorReady) {
+      editor.user.updateUserPreferences({ colorScheme: theme })
+    }
+  }, [theme, editorReady])
 
   useEffect(() => {
     localWorkspaceStorage.saveFolders(folders)
@@ -107,6 +153,20 @@ export default function App() {
   useEffect(() => {
     saveChatState(chats, activeChatId)
   }, [chats, activeChatId])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const showPaperNotice = useCallback((msg: string) => {
+    setPaperToast(msg)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => {
+      setPaperToast(null)
+    }, 2200)
+  }, [])
 
   const hasActiveKey = useMemo(() => {
     if (aiSettings.provider === 'openai') {
@@ -167,12 +227,27 @@ export default function App() {
     }
   }, [editorReady, syncBoardStatus])
 
+  // Install Paper Mode guards so user ink & shapes stay strictly inside Paper pages
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !editorReady || activeDoc.format !== 'paper') return
+
+    return installPaperModeGuards(editor, () => {
+      showPaperNotice('Please write or paste inside a paper page.')
+    })
+  }, [editorReady, activeDoc.id, activeDoc.format, showPaperNotice])
+
   const handleMount = useCallback(
     (editor: Editor) => {
       editorRef.current = editor
+      editor.user.updateUserPreferences({ colorScheme: theme })
       setEditorReady(true)
 
-      if (activeDoc.format === 'paper') {
+      const pendingPayload = pendingImportRef.current.get(activeDoc.id)
+      if (pendingPayload) {
+        pendingImportRef.current.delete(activeDoc.id)
+        applyImportedStudyPayload(editor, pendingPayload)
+      } else if (activeDoc.format === 'paper') {
         ensurePaperPages(
           editor,
           activeDoc.pageCount || 1,
@@ -181,7 +256,55 @@ export default function App() {
       }
       syncBoardStatus()
     },
-    [activeDoc.format, activeDoc.pageCount, activeDoc.paperStyle, syncBoardStatus]
+    [
+      activeDoc.id,
+      activeDoc.format,
+      activeDoc.pageCount,
+      activeDoc.paperStyle,
+      syncBoardStatus,
+      theme,
+    ]
+  )
+
+  const handleEnsurePaperPageCount = useCallback(
+    (minPages: number) => {
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id && (d.pageCount || 1) < minPages
+            ? { ...d, pageCount: minPages, updatedAt: Date.now() }
+            : d
+        )
+      )
+    },
+    [activeDoc.id]
+  )
+
+  const handlePaperPointerDownCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activeDoc.format !== 'paper') return
+      const editor = editorRef.current
+      if (!editor || e.button !== 0) return
+
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (
+        !target.closest('.tl-canvas') ||
+        target.closest('.tlui-layout, button, input, [role="menu"], [role="toolbar"]')
+      ) {
+        return
+      }
+
+      const currentTool = editor.getCurrentToolId()
+      if (NON_CREATION_TOOLS.has(currentTool)) return
+
+      const pt = editor.screenToPage({ x: e.clientX, y: e.clientY })
+      if (!isPointInsidePaper(editor, pt)) {
+        e.stopPropagation()
+        e.preventDefault()
+        showPaperNotice('Write or draw inside a paper page.')
+      }
+    },
+    [activeDoc.format, showPaperNotice]
   )
 
   const handleSaveSettings = useCallback((next: AISettings) => {
@@ -240,7 +363,7 @@ export default function App() {
           provider: aiSettings.provider,
           model: isOpenAI ? aiSettings.openaiModel : aiSettings.geminiModel,
           apiKey: isOpenAI ? aiSettings.openaiApiKey : aiSettings.geminiApiKey,
-          webSearch,
+          webSearch: aiSettings.webSearch,
           history: historyPayload,
           board: snapshot,
         })
@@ -249,7 +372,8 @@ export default function App() {
         const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions || [],
-          turnId
+          turnId,
+          handleEnsurePaperPageCount
         )
 
         if (createdIds.length > 0) {
@@ -299,9 +423,9 @@ export default function App() {
       aiSettings,
       appendMessageToActiveChat,
       capturePref,
+      handleEnsurePaperPageCount,
       isLoading,
       syncBoardStatus,
-      webSearch,
     ]
   )
 
@@ -368,7 +492,8 @@ export default function App() {
         const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions,
-          turnId
+          turnId,
+          handleEnsurePaperPageCount
         )
         if (createdIds.length > 0) {
           setLastAIShapeIds(createdIds)
@@ -388,7 +513,12 @@ export default function App() {
         setIsLoading(false)
       }
     },
-    [appendMessageToActiveChat, isLoading, syncBoardStatus]
+    [
+      appendMessageToActiveChat,
+      handleEnsurePaperPageCount,
+      isLoading,
+      syncBoardStatus,
+    ]
   )
 
   const handleFocusAI = useCallback(() => {
@@ -445,12 +575,15 @@ export default function App() {
   }, [activeDoc])
 
   // Library actions
-  const handleSelectDocument = useCallback((docId: string) => {
-    if (docId === activeDocId) return
-    setEditorReady(false)
-    setLastAIShapeIds([])
-    setActiveDocId(docId)
-  }, [activeDocId])
+  const handleSelectDocument = useCallback(
+    (docId: string) => {
+      if (docId === activeDocId) return
+      setEditorReady(false)
+      setLastAIShapeIds([])
+      setActiveDocId(docId)
+    },
+    [activeDocId]
+  )
 
   const handleCreateDocument = useCallback(
     (opts: {
@@ -467,6 +600,38 @@ export default function App() {
       setLibraryOpen(false)
     },
     []
+  )
+
+  const handleImportStudyFile = useCallback(
+    async (
+      file: File,
+      folderId: string,
+      onProgress?: (label: string) => void
+    ) => {
+      const payload = await parseStudyFile(file, onProgress)
+      const newDoc = createDocumentRecord({
+        title: payload.title,
+        folderId,
+        format: 'paper',
+        paperStyle: payload.paperStyle,
+        pageCount: payload.pages.length,
+        sourceType: payload.sourceType,
+      })
+
+      pendingImportRef.current.set(newDoc.id, payload)
+      setDocuments((prev) => [newDoc, ...prev])
+      setEditorReady(false)
+      setLastAIShapeIds([])
+      setActiveDocId(newDoc.id)
+      setLibraryOpen(false)
+
+      if (payload.truncated && payload.totalOriginalPages) {
+        showPaperNotice(
+          `Imported first ${payload.pages.length} of ${payload.totalOriginalPages} PDF pages.`
+        )
+      }
+    },
+    [showPaperNotice]
   )
 
   const handleRenameDocument = useCallback((docId: string, title: string) => {
@@ -501,10 +666,13 @@ export default function App() {
     [activeDocId]
   )
 
-  const handleCreateFolder = useCallback((name: string) => {
-    const newFolder = createFolderRecord(name)
-    setFolders((prev) => [...prev, newFolder])
-  }, [])
+  const handleCreateFolder = useCallback(
+    (name: string, parentId: string | null = null) => {
+      const newFolder = createFolderRecord(name, parentId)
+      setFolders((prev) => [...prev, newFolder])
+    },
+    []
+  )
 
   const handleRenameFolder = useCallback((folderId: string, name: string) => {
     setFolders((prev) =>
@@ -512,22 +680,38 @@ export default function App() {
     )
   }, [])
 
-  const handleDeleteFolder = useCallback(
-    (folderId: string) => {
-      setFolders((prev) => {
-        if (prev.length <= 1) return prev
-        const remaining = prev.filter((f) => f.id !== folderId)
-        const fallbackId = remaining[0].id
-        setDocuments((docs) =>
-          docs.map((d) =>
-            d.folderId === folderId ? { ...d, folderId: fallbackId } : d
-          )
+  const handleDeleteFolder = useCallback((folderId: string) => {
+    setFolders((prev) => {
+      // Collect target folder and all descendants
+      const toRemove = new Set<string>([folderId])
+      const queue = [folderId]
+      while (queue.length > 0) {
+        const cur = queue.shift()!
+        for (const f of prev) {
+          if (f.parentId === cur && !toRemove.has(f.id)) {
+            toRemove.add(f.id)
+            queue.push(f.id)
+          }
+        }
+      }
+
+      const remaining = prev.filter((f) => !toRemove.has(f.id))
+      if (remaining.length === 0) return prev
+
+      const deleted = prev.find((f) => f.id === folderId)
+      const fallbackId =
+        deleted?.parentId && !toRemove.has(deleted.parentId)
+          ? deleted.parentId
+          : remaining[0].id
+
+      setDocuments((docs) =>
+        docs.map((d) =>
+          toRemove.has(d.folderId) ? { ...d, folderId: fallbackId } : d
         )
-        return remaining
-      })
-    },
-    []
-  )
+      )
+      return remaining
+    })
+  }, [])
 
   // Chat thread actions
   const handleNewChat = useCallback(() => {
@@ -551,15 +735,19 @@ export default function App() {
   )
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
       <TopBar
         health={health}
         aiSettings={aiSettings}
         hasActiveKey={hasActiveKey}
         activeDoc={activeDoc}
+        theme={theme}
         isGridMode={isGridMode}
         sidebarOpen={sidebarOpen}
         onOpenLibrary={() => setLibraryOpen(true)}
+        onToggleTheme={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
         onToggleGrid={handleToggleGrid}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onFocusAI={handleFocusAI}
@@ -569,11 +757,17 @@ export default function App() {
       />
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="relative h-full min-w-0 flex-1">
+        <div
+          onPointerDownCapture={handlePaperPointerDownCapture}
+          className={`relative isolate z-0 h-full min-w-0 flex-1 ${
+            activeDoc.format === 'paper' ? 'omniboard-paper-mode' : ''
+          }`}
+        >
           <Tldraw
             key={activeDoc.id}
             onMount={handleMount}
             persistenceKey={`omniboard-doc-${activeDoc.id}`}
+            components={TLDRAW_COMPONENTS}
           />
 
           <SelectionQuickBar
@@ -582,11 +776,17 @@ export default function App() {
             onQuickAction={handleSend}
           />
 
+          {paperToast && (
+            <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-xs dark:border-indigo-700 dark:bg-slate-800/95">
+              {paperToast}
+            </div>
+          )}
+
           {activeDoc.format === 'paper' && (
             <button
               type="button"
               onClick={handleAddPaperPage}
-              className="absolute bottom-14 left-3 z-30 inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white/95 px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-md backdrop-blur-xs transition hover:bg-indigo-50"
+              className="absolute bottom-14 left-3 z-30 inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white/95 px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-md backdrop-blur-xs transition hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900/95 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
               title="Add another A4 paper page below"
             >
               <FilePlus2 className="h-3.5 w-3.5" />
@@ -608,8 +808,6 @@ export default function App() {
             capturePref={capturePref}
             onCapturePrefChange={setCapturePref}
             captureLabel={captureLabel}
-            webSearch={webSearch}
-            onWebSearchChange={setWebSearch}
             isLoading={isLoading}
             hasActiveKey={hasActiveKey}
             onSend={handleSend}
@@ -635,6 +833,7 @@ export default function App() {
         onCreateFolder={handleCreateFolder}
         onRenameFolder={handleRenameFolder}
         onDeleteFolder={handleDeleteFolder}
+        onImportStudyFile={handleImportStudyFile}
       />
 
       <ApiKeyModal

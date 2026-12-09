@@ -14,8 +14,8 @@ export function SelectionQuickBar({
   if (selectedCount <= 0) return null
 
   return (
-    <div className="pointer-events-auto absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-200/90 bg-white/95 px-3 py-1.5 shadow-lg backdrop-blur-sm">
-      <span className="mr-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+    <div className="pointer-events-auto absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-200/90 bg-white/95 px-3 py-1.5 shadow-lg backdrop-blur-sm dark:border-indigo-800/80 dark:bg-slate-900/95">
+      <span className="mr-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300">
         {selectedCount} selected
       </span>
 
@@ -41,7 +41,7 @@ export function SelectionQuickBar({
             'Explain clearly what I selected on the board and walk through how it works.'
           )
         }
-        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-200 disabled:opacity-50"
+        className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
       >
         <BookOpen className="h-3.5 w-3.5" />
         Explain this
@@ -55,7 +55,7 @@ export function SelectionQuickBar({
             'Check my selected work on the board. Highlight any mistake and tell me what to fix.'
           )
         }
-        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100 disabled:opacity-50"
+        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100 disabled:opacity-50 dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-800 dark:hover:bg-emerald-900/70"
       >
         <CheckCircle2 className="h-3.5 w-3.5" />
         Check my work

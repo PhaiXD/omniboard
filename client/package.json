@@ -13,6 +13,7 @@
     "@dagrejs/dagre": "^1.1.4",
     "katex": "^0.16.21",
     "lucide-react": "^0.475.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tldraw": "^3.9.0"

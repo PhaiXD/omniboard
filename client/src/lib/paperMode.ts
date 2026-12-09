@@ -1,24 +1,69 @@
-import { createShapeId, toRichText, type Editor, type TLShapeId } from 'tldraw'
+import {
+  createShapeId,
+  type Editor,
+  type TLFrameShape,
+  type TLShape,
+  type TLShapeId,
+} from 'tldraw'
 import type { PaperStyle } from '../types/protocol'
 import { focusBounds } from './drawEngine'
 
 export const PAPER_PAGE_W = 794
 export const PAPER_PAGE_H = 1123
-export const PAPER_PAGE_GAP = 64
+export const PAPER_PAGE_GAP = 56
 
-function buildPageTemplateIds(
+export function getPaperPageOriginY(pageNumber: number): number {
+  return (Math.max(1, pageNumber) - 1) * (PAPER_PAGE_H + PAPER_PAGE_GAP)
+}
+
+export function getPaperFrames(editor: Editor): TLFrameShape[] {
+  const frames: TLFrameShape[] = []
+  for (const id of editor.getCurrentPageShapeIds()) {
+    const shape = editor.getShape(id)
+    if (shape && shape.type === 'frame' && shape.meta?.isPaperPage) {
+      frames.push(shape as TLFrameShape)
+    }
+  }
+  return frames.sort((a, b) => a.y - b.y)
+}
+
+export function findContainingPaperFrame(
+  editor: Editor,
+  pt: { x: number; y: number },
+  tolerance = 0
+): TLFrameShape | null {
+  const frames = getPaperFrames(editor)
+  for (const frame of frames) {
+    if (
+      pt.x >= frame.x - tolerance &&
+      pt.x <= frame.x + frame.props.w + tolerance &&
+      pt.y >= frame.y - tolerance &&
+      pt.y <= frame.y + frame.props.h + tolerance
+    ) {
+      return frame
+    }
+  }
+  return null
+}
+
+export function isPointInsidePaper(
+  editor: Editor,
+  pt: { x: number; y: number }
+): boolean {
+  return Boolean(findContainingPaperFrame(editor, pt))
+}
+
+function buildPaperFrameAndLines(
   editor: Editor,
   pageNumber: number,
   paperStyle: PaperStyle
-): TLShapeId[] {
-  const pageIdx = pageNumber - 1
-  const y0 = pageIdx * (PAPER_PAGE_H + PAPER_PAGE_GAP)
-  const created: TLShapeId[] = []
+): TLFrameShape {
+  const y0 = getPaperPageOriginY(pageNumber)
+  const frameId = createShapeId()
 
-  const sheetId = createShapeId()
   editor.createShape({
-    id: sheetId,
-    type: 'geo',
+    id: frameId,
+    type: 'frame',
     x: 0,
     y: y0,
     isLocked: true,
@@ -28,63 +73,23 @@ function buildPageTemplateIds(
       pageNumber,
     },
     props: {
-      geo: 'rectangle',
       w: PAPER_PAGE_W,
       h: PAPER_PAGE_H,
-      color: 'grey',
-      fill: 'solid',
-      dash: 'solid',
-      size: 's',
-    },
-  })
-  created.push(sheetId)
-
-  // Override geo solid grey look with crisp white paper + subtle edge using a clean inner white sheet?
-  // Wait: in Tldraw, 'solid' uses a tinted fill; 'fill' + 'white'? Tldraw doesn't have 'white',
-  // so 'none' with subtle grey border gives pure clean white paper, or 'semi' with 'grey' is soft off-white.
-  // Actually 'semi' fill in Tldraw is crisp bright white/light-tinted! Let's use fill: 'semi' + color: 'grey' for crisp bright paper!
-  editor.updateShape({
-    id: sheetId,
-    type: 'geo',
-    opacity: 0.98,
-    props: {
-      fill: 'semi',
+      name: `Page ${pageNumber}`,
       color: 'grey',
     },
   })
 
-  // Page number header in top-right corner
-  const headerId = createShapeId()
-  editor.createShape({
-    id: headerId,
-    type: 'text',
-    x: PAPER_PAGE_W - 110,
-    y: y0 + 14,
-    isLocked: true,
-    opacity: 0.55,
-    meta: {
-      isPaperTemplate: true,
-      pageNumber,
-    },
-    props: {
-      richText: toRichText(`Page ${pageNumber}`),
-      color: 'grey',
-      size: 's',
-      font: 'sans',
-      autoSize: false,
-      w: 90,
-      textAlign: 'end',
-    },
-  })
-  created.push(headerId)
-
+  const childTemplateIds: TLShapeId[] = []
   const step = 32
+
   if (paperStyle === 'ruled' || paperStyle === 'grid') {
-    for (let y = y0 + 64; y <= y0 + PAPER_PAGE_H - 36; y += step) {
+    for (let y = 64; y <= PAPER_PAGE_H - 36; y += step) {
       const lineId = createShapeId()
       editor.createShape({
         id: lineId,
         type: 'arrow',
+        parentId: frameId,
         x: 24,
         y,
         isLocked: true,
@@ -103,7 +108,7 @@ function buildPageTemplateIds(
           arrowheadEnd: 'none',
         },
       })
-      created.push(lineId)
+      childTemplateIds.push(lineId)
     }
   }
 
@@ -113,8 +118,9 @@ function buildPageTemplateIds(
       editor.createShape({
         id: lineId,
         type: 'arrow',
+        parentId: frameId,
         x,
-        y: y0 + 36,
+        y: 36,
         isLocked: true,
         opacity: 0.22,
         meta: {
@@ -131,7 +137,7 @@ function buildPageTemplateIds(
           arrowheadEnd: 'none',
         },
       })
-      created.push(lineId)
+      childTemplateIds.push(lineId)
     }
   }
 
@@ -140,8 +146,9 @@ function buildPageTemplateIds(
     editor.createShape({
       id: marginId,
       type: 'arrow',
+      parentId: frameId,
       x: 78,
-      y: y0 + 28,
+      y: 28,
       isLocked: true,
       opacity: 0.3,
       meta: {
@@ -158,42 +165,126 @@ function buildPageTemplateIds(
         arrowheadEnd: 'none',
       },
     })
-    created.push(marginId)
+    childTemplateIds.push(marginId)
   }
 
-  return created
+  if (childTemplateIds.length > 0) {
+    editor.sendToBack(childTemplateIds)
+  }
+
+  return editor.getShape(frameId) as TLFrameShape
+}
+
+export function reparentShapesIntoPaperPages(
+  editor: Editor,
+  shapeIds: TLShapeId[]
+): void {
+  const frames = getPaperFrames(editor)
+  if (frames.length === 0 || shapeIds.length === 0) return
+
+  const frameIdSet = new Set<string>(frames.map((f) => f.id))
+  const grouped = new Map<TLFrameShape['id'], TLShapeId[]>()
+
+  for (const id of shapeIds) {
+    const shape = editor.getShape(id)
+    if (!shape) continue
+    if (shape.meta?.isPaperTemplate || shape.meta?.isPaperPage) continue
+    if (frameIdSet.has(shape.parentId)) continue
+
+    const bounds = editor.getShapePageBounds(id)
+    const cx = bounds ? bounds.x + bounds.w / 2 : shape.x
+    const cy = bounds ? bounds.y + bounds.h / 2 : shape.y
+
+    let target =
+      findContainingPaperFrame(editor, { x: cx, y: cy }) ||
+      findContainingPaperFrame(editor, { x: shape.x, y: shape.y }, 24)
+
+    if (!target) {
+      // Snap to nearest vertical page frame if close
+      target = frames.reduce((best, cand) => {
+        const bestDist = Math.abs(cy - (best.y + best.props.h / 2))
+        const candDist = Math.abs(cy - (cand.y + cand.props.h / 2))
+        return candDist < bestDist ? cand : best
+      }, frames[0])
+    }
+
+    if (target) {
+      const list = grouped.get(target.id) || []
+      list.push(id)
+      grouped.set(target.id, list)
+    }
+  }
+
+  if (grouped.size === 0) return
+
+  editor.run(
+    () => {
+      for (const [frameId, ids] of grouped.entries()) {
+        editor.reparentShapes(ids, frameId)
+      }
+    },
+    { history: 'ignore', ignoreShapeLock: true }
+  )
 }
 
 export function ensurePaperPages(
   editor: Editor,
   pageCount: number,
-  paperStyle: PaperStyle = 'ruled'
+  paperStyle: PaperStyle = 'ruled',
+  shouldFocus = true
 ): void {
-  const existingPages = new Set<number>()
-  for (const id of editor.getCurrentPageShapeIds()) {
-    const shape = editor.getShape(id)
-    if (shape?.meta?.isPaperPage && typeof shape.meta.pageNumber === 'number') {
-      existingPages.add(shape.meta.pageNumber)
+  const allIds = [...editor.getCurrentPageShapeIds()]
+  const hasLegacyGeoPages = allIds.some((id) => {
+    const s = editor.getShape(id)
+    return s?.meta?.isPaperPage && s.type !== 'frame'
+  })
+
+  if (hasLegacyGeoPages) {
+    const legacyIds = allIds.filter((id) =>
+      Boolean(editor.getShape(id)?.meta?.isPaperTemplate)
+    )
+    if (legacyIds.length > 0) {
+      editor.run(
+        () => {
+          editor.deleteShapes(legacyIds)
+        },
+        { history: 'ignore', ignoreShapeLock: true }
+      )
     }
   }
 
-  const createdAll: TLShapeId[] = []
+  const existingPages = new Set<number>()
+  const createdFrameIds: TLShapeId[] = []
+  for (const frame of getPaperFrames(editor)) {
+    if (typeof frame.meta?.pageNumber === 'number') {
+      existingPages.add(frame.meta.pageNumber)
+    }
+  }
+
+  const targetCount = Math.max(1, pageCount)
   editor.run(
     () => {
-      for (let p = 1; p <= Math.max(1, pageCount); p++) {
+      for (let p = 1; p <= targetCount; p++) {
         if (!existingPages.has(p)) {
-          const ids = buildPageTemplateIds(editor, p, paperStyle)
-          createdAll.push(...ids)
+          const frame = buildPaperFrameAndLines(editor, p, paperStyle)
+          createdFrameIds.push(frame.id)
         }
       }
-      if (createdAll.length > 0) {
-        editor.sendToBack(createdAll)
+      if (createdFrameIds.length > 0) {
+        editor.sendToBack(createdFrameIds)
       }
     },
     { history: 'ignore', ignoreShapeLock: true }
   )
 
-  if (existingPages.size === 0) {
+  // Reparent any orphaned content shapes into matching paper page frames
+  const nonTemplateIds = [...editor.getCurrentPageShapeIds()].filter((id) => {
+    const s = editor.getShape(id)
+    return s && !s.meta?.isPaperTemplate && !s.meta?.isPaperPage
+  })
+  reparentShapesIntoPaperPages(editor, nonTemplateIds)
+
+  if (shouldFocus && existingPages.size === 0) {
     focusBounds(
       editor,
       { x: 0, y: 0, w: PAPER_PAGE_W, h: Math.min(PAPER_PAGE_H, 740) },
@@ -207,11 +298,135 @@ export function addNextPaperPage(
   nextPageNumber: number,
   paperStyle: PaperStyle = 'ruled'
 ): void {
-  ensurePaperPages(editor, nextPageNumber, paperStyle)
-  const y0 = (nextPageNumber - 1) * (PAPER_PAGE_H + PAPER_PAGE_GAP)
+  ensurePaperPages(editor, nextPageNumber, paperStyle, false)
+  const y0 = getPaperPageOriginY(nextPageNumber)
   focusBounds(
     editor,
     { x: 0, y: y0, w: PAPER_PAGE_W, h: Math.min(PAPER_PAGE_H, 740) },
     400
   )
+}
+
+function clampShapeInsidePaper(prev: TLShape, next: TLShape): TLShape {
+  const minX = -20
+  const maxX = PAPER_PAGE_W - 24
+  const minY = -20
+  const maxY = PAPER_PAGE_H - 24
+  const clampedX = Math.min(maxX, Math.max(minX, next.x))
+  const clampedY = Math.min(maxY, Math.max(minY, next.y))
+
+  if (clampedX === next.x && clampedY === next.y && next.parentId === prev.parentId) {
+    return next
+  }
+
+  return {
+    ...next,
+    parentId: prev.parentId,
+    x: clampedX,
+    y: clampedY,
+  }
+}
+
+export function installPaperModeGuards(
+  editor: Editor,
+  onBlockedOutside?: () => void
+): () => void {
+  const unsubAfterCreate = editor.sideEffects.registerAfterCreateHandler(
+    'shape',
+    (shape) => {
+      if (
+        shape.meta?.isPaperTemplate ||
+        shape.meta?.isPaperPage ||
+        shape.meta?.isImportedPage ||
+        shape.meta?.createdBy === 'omniboard-ai'
+      ) {
+        return
+      }
+
+      const frames = getPaperFrames(editor)
+      if (frames.length === 0) return
+
+      const frameIdSet = new Set<string>(frames.map((f) => f.id))
+      if (frameIdSet.has(shape.parentId)) return
+
+      const bounds = editor.getShapePageBounds(shape.id)
+      const frame =
+        findContainingPaperFrame(editor, { x: shape.x, y: shape.y }) ||
+        (bounds
+          ? findContainingPaperFrame(editor, {
+              x: bounds.x + bounds.w / 2,
+              y: bounds.y + bounds.h / 2,
+            })
+          : null)
+
+      if (frame) {
+        editor.run(
+          () => {
+            if (editor.getShape(shape.id)) {
+              editor.reparentShapes([shape.id], frame.id)
+            }
+          },
+          { history: 'ignore', ignoreShapeLock: true }
+        )
+        return
+      }
+
+      // Created outside every paper page (e.g. paste outside page): remove cleanly
+      queueMicrotask(() => {
+        editor.run(
+          () => {
+            if (editor.getShape(shape.id)) {
+              editor.deleteShape(shape.id)
+            }
+          },
+          { history: 'ignore', ignoreShapeLock: true }
+        )
+      })
+      onBlockedOutside?.()
+    }
+  )
+
+  const unsubBeforeChange = editor.sideEffects.registerBeforeChangeHandler(
+    'shape',
+    (prev, next) => {
+      if (
+        prev.meta?.isPaperTemplate ||
+        prev.meta?.isPaperPage ||
+        prev.meta?.isImportedPage
+      ) {
+        return prev
+      }
+
+      if (next.meta?.createdBy === 'omniboard-ai') {
+        return next
+      }
+
+      const frameIds = new Set<string>(getPaperFrames(editor).map((f) => f.id))
+      if (!frameIds.has(prev.parentId)) {
+        return next
+      }
+
+      // Keep shapes attached to a paper page frame and clamped within page boundaries
+      if (next.parentId !== prev.parentId && !frameIds.has(next.parentId)) {
+        return clampShapeInsidePaper(prev, { ...next, parentId: prev.parentId })
+      }
+
+      return clampShapeInsidePaper(prev, next)
+    }
+  )
+
+  const unsubBeforeDelete = editor.sideEffects.registerBeforeDeleteHandler(
+    'shape',
+    (shape) => {
+      if (shape.meta?.isPaperTemplate || shape.meta?.isPaperPage) {
+        return false
+      }
+    }
+  )
+
+  return () => {
+    unsubAfterCreate()
+    unsubBeforeChange()
+    unsubBeforeDelete()
+  }
 }

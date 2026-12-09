@@ -17,6 +17,13 @@ import {
   animateWriteText,
 } from './animations'
 import { compileMathExpr } from './mathEval'
+import {
+  PAPER_PAGE_GAP,
+  PAPER_PAGE_H,
+  ensurePaperPages,
+  getPaperFrames,
+  reparentShapesIntoPaperPages,
+} from './paperMode'
 
 const AI_META_TAG = 'omniboard-ai'
 
@@ -272,7 +279,10 @@ function getTurnAnchor(editor: Editor): { x: number; y: number } {
     const s = editor.getShape(id)
     return s && !s.meta?.isPaperTemplate
   })
-  const hasPaper = allIds.some((id) => Boolean(editor.getShape(id)?.meta?.isPaperTemplate))
+  const paperFrames = getPaperFrames(editor)
+  const hasPaper =
+    paperFrames.length > 0 ||
+    allIds.some((id) => Boolean(editor.getShape(id)?.meta?.isPaperTemplate))
   const contentBounds = computeCombinedBounds(editor, contentIds)
 
   if (!contentBounds) {
@@ -290,6 +300,31 @@ function getTurnAnchor(editor: Editor): { x: number; y: number } {
     return { x: contentBounds.x, y: contentBounds.y + contentBounds.h + 100 }
   }
   return { x: contentBounds.x + contentBounds.w + 100, y: contentBounds.y }
+}
+
+function advanceCursorInsidePaperIfNeeded(
+  editor: Editor,
+  cursor: { x: number; y: number },
+  onEnsurePaperPages?: (minPages: number) => void
+): { x: number; y: number } {
+  const frames = getPaperFrames(editor)
+  if (frames.length === 0) return cursor
+
+  const lastFrame = frames[frames.length - 1]
+  const pageBottom = lastFrame.y + lastFrame.props.h
+  if (cursor.y > pageBottom - 220) {
+    const nextPage = frames.length + 1
+    ensurePaperPages(editor, nextPage, 'ruled', false)
+    onEnsurePaperPages?.(nextPage)
+    return {
+      x: 56,
+      y: (nextPage - 1) * (PAPER_PAGE_H + PAPER_PAGE_GAP) + 64,
+    }
+  }
+  return {
+    x: Math.max(36, Math.min(cursor.x, 120)),
+    y: cursor.y,
+  }
 }
 
 function computeCombinedBounds(
@@ -380,15 +415,25 @@ export function getAIShapeIds(editor: Editor): TLShapeId[] {
 export async function executeDrawActions(
   editor: Editor,
   actions: DrawAction[],
-  turnId: string
+  turnId: string,
+  onEnsurePaperPages?: (minPages: number) => void
 ): Promise<{ createdIds: TLShapeId[]; drawnActionsCount: number }> {
   const createdIds: TLShapeId[] = []
   let drawnActionsCount = 0
   const meta = { createdBy: AI_META_TAG, turnId }
 
-  let blockCursor = getTurnAnchor(editor)
+  let blockCursor = advanceCursorInsidePaperIfNeeded(
+    editor,
+    getTurnAnchor(editor),
+    onEnsurePaperPages
+  )
 
   for (const action of actions) {
+    blockCursor = advanceCursorInsidePaperIfNeeded(
+      editor,
+      blockCursor,
+      onEnsurePaperPages
+    )
     const beforeCount = createdIds.length
     try {
       if (action.type === 'highlight_shape' && action.targetShapeId) {
@@ -1877,6 +1922,10 @@ export async function executeDrawActions(
     } catch (err) {
       console.warn('[OmniBoard] Failed to draw action:', action.type, err)
     }
+  }
+
+  if (createdIds.length > 0 && getPaperFrames(editor).length > 0) {
+    reparentShapesIntoPaperPages(editor, createdIds)
   }
 
   if (createdIds.length > 0 && drawnActionsCount > 1) {

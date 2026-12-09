@@ -31,9 +31,9 @@ export const FOLDER_COLORS = [
 function createStarterFolders(): WorkspaceFolder[] {
   const now = Date.now()
   return [
-    { id: 'folder-general', name: 'General', color: '#6366f1', createdAt: now },
-    { id: 'folder-math', name: 'Math', color: '#0ea5e9', createdAt: now },
-    { id: 'folder-science', name: 'Science', color: '#10b981', createdAt: now },
+    { id: 'folder-general', name: 'General', color: '#6366f1', parentId: null, createdAt: now },
+    { id: 'folder-math', name: 'Math', color: '#0ea5e9', parentId: null, createdAt: now },
+    { id: 'folder-science', name: 'Science', color: '#10b981', parentId: null, createdAt: now },
   ]
 }
 
@@ -64,7 +64,10 @@ export const localWorkspaceStorage: WorkspaceStorageAdapter = {
       }
       const parsed = JSON.parse(raw) as WorkspaceFolder[]
       return Array.isArray(parsed) && parsed.length > 0
-        ? parsed
+        ? parsed.map((f) => ({
+            ...f,
+            parentId: f.parentId ?? null,
+          }))
         : createStarterFolders()
     } catch {
       return createStarterFolders()
@@ -121,11 +124,16 @@ export const localWorkspaceStorage: WorkspaceStorageAdapter = {
   },
 }
 
-export function createFolderRecord(name: string, color?: string): WorkspaceFolder {
+export function createFolderRecord(
+  name: string,
+  parentId: string | null = null,
+  color?: string
+): WorkspaceFolder {
   return {
     id: `folder-${crypto.randomUUID().slice(0, 8)}`,
     name: name.trim() || 'Untitled Folder',
     color: color || FOLDER_COLORS[Math.floor(Math.random() * FOLDER_COLORS.length)],
+    parentId,
     createdAt: Date.now(),
   }
 }
@@ -135,6 +143,8 @@ export function createDocumentRecord(opts: {
   folderId: string
   format: DocumentFormat
   paperStyle?: PaperStyle
+  pageCount?: number
+  sourceType?: 'pdf' | 'image' | 'text'
 }): WorkspaceDocument {
   const now = Date.now()
   return {
@@ -145,9 +155,10 @@ export function createDocumentRecord(opts: {
     ...(opts.format === 'paper'
       ? {
           paperStyle: opts.paperStyle || 'ruled',
-          pageCount: 1,
+          pageCount: opts.pageCount || 1,
         }
       : {}),
+    ...(opts.sourceType ? { sourceType: opts.sourceType } : {}),
     createdAt: now,
     updatedAt: now,
   }

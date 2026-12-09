@@ -1,5 +1,7 @@
 export type AIProvider = 'gemini' | 'openai'
 
+export type AppTheme = 'light' | 'dark'
+
 export type TutorMode = 'auto' | 'tutor' | 'explain'
 
 export interface AISettings {
@@ -8,6 +10,7 @@ export interface AISettings {
   geminiModel: string
   openaiApiKey: string
   openaiModel: string
+  webSearch: boolean
 }
 
 export type CapturePreference = 'auto' | 'all' | 'selection' | 'viewport'
@@ -209,6 +212,7 @@ export interface WorkspaceFolder {
   id: string
   name: string
   color: string
+  parentId: string | null
   createdAt: number
 }
 
@@ -219,6 +223,7 @@ export interface WorkspaceDocument {
   format: DocumentFormat
   paperStyle?: PaperStyle
   pageCount?: number
+  sourceType?: 'pdf' | 'image' | 'text'
   createdAt: number
   updatedAt: number
 }
@@ -235,6 +240,7 @@ export type PanelDockMode = 'dock-right' | 'dock-left' | 'floating'
 
 export interface PanelLayout {
   dock: PanelDockMode
+  dockWidth: number
   x: number
   y: number
   w: number

@@ -31,7 +31,7 @@ function renderInlineSegments(text: string) {
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={idx} className="font-semibold text-slate-900">
+        <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
           {part.slice(2, -2)}
         </strong>
       )
@@ -40,7 +40,7 @@ function renderInlineSegments(text: string) {
       return (
         <code
           key={idx}
-          className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.85em] text-slate-800"
+          className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.85em] text-slate-800 dark:bg-slate-800 dark:text-slate-200"
         >
           {part.slice(1, -1)}
         </code>
@@ -62,7 +62,7 @@ export function MathMarkdown({ content }: { content: string }) {
           return (
             <div
               key={bIdx}
-              className="my-1 overflow-x-auto rounded-lg bg-slate-100/80 px-3 py-1.5"
+              className="my-1 overflow-x-auto rounded-lg bg-slate-100/80 px-3 py-1.5 dark:bg-slate-800/80"
               dangerouslySetInnerHTML={{ __html: html }}
             />
           )
@@ -77,7 +77,7 @@ export function MathMarkdown({ content }: { content: string }) {
               if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
                 return (
                   <div key={lIdx} className="flex gap-2 pl-1">
-                    <span className="text-indigo-500">•</span>
+                    <span className="text-indigo-500 dark:text-indigo-400">•</span>
                     <span>{renderInlineSegments(trimmed.slice(2))}</span>
                   </div>
                 )

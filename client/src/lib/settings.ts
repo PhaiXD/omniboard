@@ -22,6 +22,7 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   geminiModel: 'gemini-3-flash-preview',
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
+  webSearch: true,
 }
 
 export function loadAISettings(): AISettings {
@@ -41,6 +42,7 @@ export function loadAISettings(): AISettings {
         typeof parsed.openaiModel === 'string' && parsed.openaiModel.trim()
           ? parsed.openaiModel
           : DEFAULT_AI_SETTINGS.openaiModel,
+      webSearch: typeof parsed.webSearch === 'boolean' ? parsed.webSearch : true,
     }
   } catch {
     return { ...DEFAULT_AI_SETTINGS }
