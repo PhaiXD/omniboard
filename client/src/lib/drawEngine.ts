@@ -244,13 +244,28 @@ function validColor(color?: string): TldrawColor {
   return (color && allowed.has(color) ? color : 'blue') as TldrawColor
 }
 
-function estimateTextHeight(text: string, charsPerLine: number, minH: number): number {
+function estimateTextHeight(
+  text: string,
+  charsPerLine: number,
+  minH: number,
+  lineHeight = 28,
+  padY = 34
+): number {
   const rawLines = text.split('\n')
   let wrappedLines = 0
   for (const line of rawLines) {
     wrappedLines += Math.max(1, Math.ceil(line.length / charsPerLine))
   }
-  return Math.max(minH, wrappedLines * 24 + 28)
+  return Math.max(minH, wrappedLines * lineHeight + padY)
+}
+
+function getActualBottom(
+  editor: Editor,
+  id: TLShapeId,
+  fallbackBottom: number
+): number {
+  const b = editor.getShapePageBounds(id)
+  return b ? Math.max(fallbackBottom, b.y + b.h) : fallbackBottom
 }
 
 function rectEdgePoint(
@@ -508,8 +523,8 @@ export async function executeDrawActions(
 
         const color = validColor(action.color || 'green')
         const placement = action.placement || 'right'
-        const boxW = 240
-        const boxH = estimateTextHeight(noteText, 24, 80)
+        const boxW = 270
+        const boxH = estimateTextHeight(noteText, 21, 84, 28, 34)
         const gap = 75
 
         let boxX = targetBounds.x + targetBounds.w + gap
@@ -565,7 +580,15 @@ export async function executeDrawActions(
         createdIds.push(boxId)
         await animatePopBox(editor, boxId, { x: boxX, y: boxY, w: boxW, h: boxH }, 220)
 
-        const boxRect = { x: boxX, y: boxY, w: boxW, h: boxH }
+        const actualBoxBounds = editor.getShapePageBounds(boxId)
+        const boxRect = actualBoxBounds
+          ? {
+              x: actualBoxBounds.x,
+              y: actualBoxBounds.y,
+              w: actualBoxBounds.w,
+              h: actualBoxBounds.h,
+            }
+          : { x: boxX, y: boxY, w: boxW, h: boxH }
         const targetRect = {
           x: targetBounds.x,
           y: targetBounds.y,
@@ -616,7 +639,7 @@ export async function executeDrawActions(
               : []
         if (steps.length === 0) continue
 
-        const cardW = 400
+        const cardW = 460
         const baseColor = validColor(action.color || 'blue')
         const originX = blockCursor.x
         let currentY = blockCursor.y
@@ -624,16 +647,19 @@ export async function executeDrawActions(
         const headerTitle = cleanCanvasMath(
           action.title?.trim() || 'Step-by-Step Guide'
         )
-        const headerH = 54
-        const stepHeights = steps.map((s) =>
-          estimateTextHeight(`${s.heading}\n${s.content}`, 38, 72)
+        const headerH = estimateTextHeight(headerTitle, 28, 60, 34, 30)
+        const stepBodies = steps.map((s) =>
+          cleanCanvasMath(`${s.heading}\n${s.content}`)
+        )
+        const stepHeights = stepBodies.map((body) =>
+          estimateTextHeight(body, 32, 80, 29, 36)
         )
         const estTotalH =
-          headerH + 12 + stepHeights.reduce((a, b) => a + b + 10, 0)
+          headerH + 14 + stepHeights.reduce((a, b) => a + b + 14, 0)
 
         focusBounds(
           editor,
-          { x: originX, y: originX === blockCursor.x ? currentY : currentY, w: cardW, h: estTotalH },
+          { x: originX, y: currentY, w: cardW, h: estTotalH },
           340
         )
 
@@ -666,11 +692,16 @@ export async function executeDrawActions(
           { x: originX, y: currentY, w: cardW, h: headerH },
           210
         )
-        currentY += headerH + 12
+        const actualHeaderBottom = getActualBottom(
+          editor,
+          headerId,
+          currentY + headerH
+        )
+        currentY = actualHeaderBottom + 14
 
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i]
-          const body = cleanCanvasMath(`${step.heading}\n${step.content}`)
+          const body = stepBodies[i]
           const stepH = stepHeights[i]
           const stepId = createShapeId()
           editor.createShape({
@@ -701,10 +732,15 @@ export async function executeDrawActions(
             { x: originX, y: currentY, w: cardW, h: stepH },
             210
           )
-          currentY += stepH + 10
+          const actualStepBottom = getActualBottom(
+            editor,
+            stepId,
+            currentY + stepH
+          )
+          currentY = actualStepBottom + 14
         }
 
-        blockCursor = { x: originX, y: currentY + 56 }
+        blockCursor = { x: originX, y: currentY + 48 }
         if (createdIds.length > beforeCount) drawnActionsCount++
         continue
       }
@@ -713,8 +749,8 @@ export async function executeDrawActions(
         const g = new dagre.graphlib.Graph()
         g.setGraph({
           rankdir: action.direction || 'TB',
-          nodesep: 55,
-          ranksep: 75,
+          nodesep: 65,
+          ranksep: 88,
           marginx: 20,
           marginy: 20,
         })
@@ -723,8 +759,14 @@ export async function executeDrawActions(
         const nodeDims = new Map<string, { w: number; h: number }>()
         for (const node of action.nodes) {
           const cleanLabel = cleanCanvasMath(node.label)
-          const w = Math.min(260, Math.max(170, cleanLabel.length * 8 + 48))
-          const h = estimateTextHeight(cleanLabel, 20, 68)
+          const w = Math.min(280, Math.max(190, cleanLabel.length * 10 + 52))
+          const h = estimateTextHeight(
+            cleanLabel,
+            Math.max(14, Math.floor((w - 36) / 10.5)),
+            74,
+            28,
+            34
+          )
           nodeDims.set(node.id, { w, h })
           g.setNode(node.id, { width: w, height: h })
         }
@@ -807,6 +849,16 @@ export async function executeDrawActions(
           })
           createdIds.push(nodeId)
           await animatePopBox(editor, nodeId, { x, y, w: dim.w, h: dim.h }, 180)
+          const actualBounds = editor.getShapePageBounds(nodeId)
+          if (actualBounds) {
+            nodeRects.set(node.id, {
+              x: actualBounds.x,
+              y: actualBounds.y,
+              w: actualBounds.w,
+              h: actualBounds.h,
+            })
+            maxBottomY = Math.max(maxBottomY, actualBounds.y + actualBounds.h)
+          }
         }
 
         for (const edge of action.edges || []) {
@@ -874,25 +926,37 @@ export async function executeDrawActions(
         const opW = 40
         const rhsW = Math.max(120, Math.min(320, maxRhsLen * 14 + 32))
         const hasNotes = cleanedLines.some((l) => Boolean(l.note))
-        const noteW = hasNotes ? 255 : 0
+        const noteW = hasNotes ? 265 : 0
         const noteGap = hasNotes ? 24 : 0
         const padX = 28
         const padY = 22
-        const headerH = 44
+        const cleanTitle = cleanCanvasMath(
+          action.title?.trim() || 'Step-by-Step Solution'
+        )
+        const cardW = padX * 2 + lhsW + opW + rhsW + noteGap + noteW
+        const headerH = Math.max(
+          46,
+          estimateTextHeight(
+            cleanTitle,
+            Math.max(20, Math.floor((cardW - padX * 2) / 14)),
+            44,
+            34,
+            12
+          )
+        )
 
         const rowHeights = cleanedLines.map((line) => {
-          const lhsWrapped = Math.max(1, Math.ceil(line.lhs.length / 21))
-          const rhsWrapped = Math.max(1, Math.ceil(line.rhs.length / 21))
+          const lhsWrapped = Math.max(1, Math.ceil(line.lhs.length / 18))
+          const rhsWrapped = Math.max(1, Math.ceil(line.rhs.length / 18))
           const noteWrapped = line.note
-            ? Math.max(1, Math.ceil(line.note.length / 20))
+            ? Math.max(1, Math.ceil(line.note.length / 18))
             : 1
           const maxLines = Math.max(lhsWrapped, rhsWrapped, noteWrapped)
-          return Math.max(46, maxLines * 28 + 18)
+          return Math.max(48, maxLines * 32 + 18)
         })
 
-        const cardW = padX * 2 + lhsW + opW + rhsW + noteGap + noteW
-        const bodyH = rowHeights.reduce((sum, h) => sum + h, 0)
-        const totalH = padY + headerH + bodyH + padY
+        const bodyH = rowHeights.reduce((sum, h) => sum + h + 12, 0)
+        const totalH = padY + headerH + 12 + bodyH + padY
 
         focusBounds(editor, { x: originX, y: originY, w: cardW, h: totalH }, 340)
 
@@ -922,9 +986,6 @@ export async function executeDrawActions(
           220
         )
 
-        const cleanTitle = cleanCanvasMath(
-          action.title?.trim() || 'Step-by-Step Solution'
-        )
         const titleId = createShapeId()
         editor.createShape({
           id: titleId,
@@ -950,15 +1011,20 @@ export async function executeDrawActions(
         const opX = lhsX + lhsW
         const rhsX = opX + opW
         const noteX = rhsX + rhsW + noteGap
-        let rowY = originY + padY + headerH
+        let rowY = Math.max(
+          originY + padY + headerH,
+          getActualBottom(editor, titleId, originY + padY + headerH) + 12
+        )
 
         for (let i = 0; i < cleanedLines.length; i++) {
           const line = cleanedLines[i]
           const rowH = rowHeights[i]
+          let hlId: TLShapeId | null = null
+          const rowShapeIds: TLShapeId[] = []
 
           if (line.highlight) {
             const targetW = lhsW + opW + rhsW + 20
-            const hlId = createShapeId()
+            hlId = createShapeId()
             editor.createShape({
               id: hlId,
               type: 'geo',
@@ -1001,6 +1067,7 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(lhsId)
+            rowShapeIds.push(lhsId)
             await animateWriteText(editor, lhsId, line.lhs, 130)
           }
 
@@ -1024,6 +1091,7 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(opId)
+            rowShapeIds.push(opId)
             await animateSlideFade(editor, opId, 'text', rowY, 90, 8)
           }
 
@@ -1047,6 +1115,7 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(rhsId)
+            rowShapeIds.push(rhsId)
             await animateWriteText(editor, rhsId, line.rhs, 130)
           }
 
@@ -1071,13 +1140,36 @@ export async function executeDrawActions(
               },
             })
             createdIds.push(noteId)
+            rowShapeIds.push(noteId)
             await animateSlideFade(editor, noteId, 'text', noteY, 130, 10)
           }
 
-          rowY += rowH
+          let actualRowBottom = rowY + rowH
+          for (const sid of rowShapeIds) {
+            actualRowBottom = getActualBottom(editor, sid, actualRowBottom)
+          }
+
+          if (hlId && actualRowBottom - rowY + 6 > rowH - 2) {
+            editor.updateShape({
+              id: hlId,
+              type: 'geo',
+              props: { h: Math.round(actualRowBottom - rowY + 8) },
+            })
+          }
+
+          rowY = Math.max(rowY + rowH, actualRowBottom + 12)
         }
 
-        blockCursor = { x: originX, y: originY + totalH + 56 }
+        const finalCardH = Math.max(totalH, rowY + padY - originY)
+        if (finalCardH > totalH) {
+          editor.updateShape({
+            id: bgId,
+            type: 'geo',
+            props: { h: Math.round(finalCardH) },
+          })
+        }
+
+        blockCursor = { x: originX, y: originY + finalCardH + 56 }
         if (createdIds.length > beforeCount) drawnActionsCount++
         continue
       }
@@ -1916,7 +2008,10 @@ export async function executeDrawActions(
         })
         createdIds.push(noteId)
         await animateSlideFade(editor, noteId, 'note', targetY, 210, 16)
-        blockCursor = { x: blockCursor.x, y: blockCursor.y + 240 }
+        blockCursor = {
+          x: blockCursor.x,
+          y: getActualBottom(editor, noteId, targetY + 220) + 48,
+        }
         if (createdIds.length > beforeCount) drawnActionsCount++
       }
     } catch (err) {
