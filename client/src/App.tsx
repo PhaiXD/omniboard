@@ -456,20 +456,37 @@ export default function App() {
 
   const handleSelectCheckpoint = useCallback(
     (messageId: string, optionIdx: number) => {
+      if (isLoading) return
+      const targetMsg = activeChat.messages.find((m) => m.id === messageId)
+      if (
+        !targetMsg?.checkpoint ||
+        targetMsg.selectedCheckpointIndex !== undefined
+      ) {
+        return
+      }
+      const chosenOption = targetMsg.checkpoint.options[optionIdx]
+      if (!chosenOption) return
+
       setChats((prev) =>
         prev.map((chat) => {
           if (chat.id !== activeChat.id) return chat
           return {
             ...chat,
             messages: chat.messages.map((m) =>
-              m.id === messageId ? { ...m, selectedCheckpointIndex: optionIdx } : m
+              m.id === messageId && m.selectedCheckpointIndex === undefined
+                ? { ...m, selectedCheckpointIndex: optionIdx }
+                : m
             ),
             updatedAt: Date.now(),
           }
         })
       )
+
+      void handleSend(
+        `For the checkpoint "${targetMsg.checkpoint.question}", I chose: "${chosenOption.label}". Continue guiding me from here!`
+      )
     },
-    [activeChat.id]
+    [activeChat.id, activeChat.messages, handleSend, isLoading]
   )
 
   const handleRunDemo = useCallback(

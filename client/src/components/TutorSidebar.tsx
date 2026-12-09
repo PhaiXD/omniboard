@@ -1,5 +1,4 @@
 import {
-  ArrowRight,
   CheckCircle2,
   Compass,
   ExternalLink,
@@ -381,8 +380,9 @@ export function TutorSidebar({
                                 <button
                                   key={idx}
                                   type="button"
+                                  disabled={chosenIdx !== undefined || isLoading}
                                   onClick={() => onSelectCheckpoint(msg.id, idx)}
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${style}`}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:cursor-default ${style}`}
                                 >
                                   {isSelected && opt.isCorrect && (
                                     <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
@@ -393,33 +393,16 @@ export function TutorSidebar({
                             })}
                           </div>
 
-                          {chosenOption && (
-                            <div className="mt-2 space-y-1.5">
-                              {chosenOption.feedback && (
-                                <p
-                                  className={`text-[11px] leading-snug font-medium ${
-                                    chosenOption.isCorrect
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : 'text-amber-800 dark:text-amber-400'
-                                  }`}
-                                >
-                                  {chosenOption.feedback}
-                                </p>
-                              )}
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() =>
-                                  onSend(
-                                    `For the checkpoint "${msg.checkpoint!.question}", I chose: "${chosenOption.label}". Continue guiding me from here!`
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                              >
-                                Continue with AI
-                                <ArrowRight className="h-3 w-3" />
-                              </button>
-                            </div>
+                          {chosenOption?.feedback && (
+                            <p
+                              className={`mt-2 text-[11px] leading-snug font-medium ${
+                                chosenOption.isCorrect
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-800 dark:text-amber-400'
+                              }`}
+                            >
+                              {chosenOption.feedback}
+                            </p>
                           )}
                         </div>
                       )}
