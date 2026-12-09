@@ -1,4 +1,10 @@
-import { DrawActionSchema, type DrawAction, type TutorRequest, type TutorResponse } from './schema.js'
+import {
+  CheckpointSchema,
+  DrawActionSchema,
+  type DrawAction,
+  type TutorRequest,
+  type TutorResponse,
+} from './schema.js'
 import type { SearchSource } from './search.js'
 
 export class ProviderApiError extends Error {
@@ -78,6 +84,10 @@ export function parseAndValidateTutorJson(
       }
     }
 
+    const checkpointRes = parsedJson.checkpoint
+      ? CheckpointSchema.safeParse(parsedJson.checkpoint)
+      : null
+
     return {
       reply: parsedJson.reply.trim(),
       subject:
@@ -85,6 +95,7 @@ export function parseAndValidateTutorJson(
           ? parsedJson.subject.trim()
           : undefined,
       actions: validActions,
+      ...(checkpointRes?.success ? { checkpoint: checkpointRes.data } : {}),
       modelUsed,
     }
   } catch {

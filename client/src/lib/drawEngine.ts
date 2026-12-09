@@ -4,16 +4,19 @@ import {
   toRichText,
   type Box,
   type Editor,
+  type TLDrawShapeSegment,
   type TLShapeId,
 } from 'tldraw'
 import type { DrawAction, TldrawColor } from '../types/protocol'
 import {
+  animateCurveDraw,
   animateHighlightSweep,
   animatePopBox,
   animateSlideFade,
   animateStrokeDraw,
   animateWriteText,
 } from './animations'
+import { compileMathExpr } from './mathEval'
 
 const AI_META_TAG = 'omniboard-ai'
 
@@ -264,15 +267,29 @@ function rectEdgePoint(
 }
 
 function getTurnAnchor(editor: Editor): { x: number; y: number } {
-  const pageBounds = editor.getCurrentPageBounds()
-  if (!pageBounds) {
+  const allIds = [...editor.getCurrentPageShapeIds()]
+  const contentIds = allIds.filter((id) => {
+    const s = editor.getShape(id)
+    return s && !s.meta?.isPaperTemplate
+  })
+  const hasPaper = allIds.some((id) => Boolean(editor.getShape(id)?.meta?.isPaperTemplate))
+  const contentBounds = computeCombinedBounds(editor, contentIds)
+
+  if (!contentBounds) {
+    if (hasPaper) {
+      return { x: 56, y: 76 }
+    }
     const vp = editor.getViewportPageBounds()
     return { x: vp.x + 80, y: vp.y + 80 }
   }
-  if (pageBounds.w > 2200) {
-    return { x: pageBounds.x, y: pageBounds.y + pageBounds.h + 100 }
+  if (hasPaper) {
+    // In Paper mode, stack AI drawings cleanly down the page instead of going off-page right
+    return { x: 56, y: contentBounds.y + contentBounds.h + 56 }
   }
-  return { x: pageBounds.x + pageBounds.w + 100, y: pageBounds.y }
+  if (contentBounds.w > 2200) {
+    return { x: contentBounds.x, y: contentBounds.y + contentBounds.h + 100 }
+  }
+  return { x: contentBounds.x + contentBounds.w + 100, y: contentBounds.y }
 }
 
 function computeCombinedBounds(
@@ -1488,6 +1505,337 @@ export async function executeDrawActions(
             label: seg.label,
             duration: 190,
           })
+        }
+
+        blockCursor = { x: originX, y: originY + cardH + 56 }
+        if (createdIds.length > beforeCount) drawnActionsCount++
+        continue
+      }
+
+      if (action.type === 'plot_graph') {
+        const cardW = 580
+        const cardH = 440
+        const originX = blockCursor.x
+        const originY = blockCursor.y
+        const baseColor = validColor(action.color || 'blue')
+
+        focusBounds(editor, { x: originX, y: originY, w: cardW, h: cardH }, 340)
+
+        const bgId = createShapeId()
+        editor.createShape({
+          id: bgId,
+          type: 'geo',
+          x: originX,
+          y: originY,
+          opacity: 0.05,
+          meta,
+          props: {
+            geo: 'rectangle',
+            w: cardW,
+            h: cardH,
+            color: baseColor,
+            fill: 'semi',
+            dash: 'draw',
+            size: 's',
+          },
+        })
+        createdIds.push(bgId)
+        await animatePopBox(editor, bgId, { x: originX, y: originY, w: cardW, h: cardH }, 220)
+
+        const cleanTitle = cleanCanvasMath(action.title?.trim() || 'Function Graph')
+        const titleId = createShapeId()
+        editor.createShape({
+          id: titleId,
+          type: 'text',
+          x: originX + 24,
+          y: originY + 18,
+          opacity: 0.3,
+          meta,
+          props: {
+            richText: toRichText(cleanTitle.slice(0, 1)),
+            color: baseColor,
+            size: 'm',
+            font: 'draw',
+            autoSize: false,
+            w: cardW - 48,
+            textAlign: 'start',
+          },
+        })
+        createdIds.push(titleId)
+        await animateWriteText(editor, titleId, cleanTitle, 170)
+
+        const xMin = action.xRange?.[0] ?? -6
+        const xMax = action.xRange?.[1] !== undefined && action.xRange[1] > xMin ? action.xRange[1] : xMin + 12
+        const yMin = action.yRange?.[0] ?? -6
+        const yMax = action.yRange?.[1] !== undefined && action.yRange[1] > yMin ? action.yRange[1] : yMin + 12
+
+        const plotX = originX + 66
+        const plotY = originY + 70
+        const plotW = cardW - 104
+        const plotH = cardH - 124
+
+        const mapX = (x: number) => plotX + ((x - xMin) / (xMax - xMin)) * plotW
+        const mapY = (y: number) => plotY + plotH - ((y - yMin) / (yMax - yMin)) * plotH
+
+        const drawLine = async (
+          x1: number,
+          y1: number,
+          x2: number,
+          y2: number,
+          opts: {
+            color?: TldrawColor
+            size?: 's' | 'm'
+            dash?: 'solid' | 'draw' | 'dashed'
+            arrowEnd?: boolean
+            opacity?: number
+            animate?: boolean
+          } = {}
+        ) => {
+          const dx = x2 - x1
+          const dy = y2 - y1
+          const id = createShapeId()
+          editor.createShape({
+            id,
+            type: 'arrow',
+            x: x1,
+            y: y1,
+            opacity: opts.animate ? 0.25 : opts.opacity ?? 1,
+            meta,
+            props: {
+              color: opts.color || 'grey',
+              size: opts.size || 's',
+              dash: opts.dash || 'solid',
+              font: 'draw',
+              start: { x: 0, y: 0 },
+              end: opts.animate ? { x: dx * 0.02, y: dy * 0.02 } : { x: dx, y: dy },
+              arrowheadStart: 'none',
+              arrowheadEnd: opts.arrowEnd ? 'arrow' : 'none',
+            },
+          })
+          createdIds.push(id)
+          if (opts.animate) {
+            await animateStrokeDraw(editor, id, dx, dy, 170)
+          }
+        }
+
+        // Subtle grid lines (5 steps)
+        const steps = 6
+        for (let i = 0; i <= steps; i++) {
+          const gx = plotX + (i / steps) * plotW
+          const gy = plotY + (i / steps) * plotH
+          await drawLine(gx, plotY, gx, plotY + plotH, {
+            color: 'grey',
+            dash: 'solid',
+            opacity: 0.22,
+          })
+          await drawLine(plotX, gy, plotX + plotW, gy, {
+            color: 'grey',
+            dash: 'solid',
+            opacity: 0.22,
+          })
+        }
+
+        // X and Y axes
+        const axisY = yMin <= 0 && yMax >= 0 ? mapY(0) : plotY + plotH
+        const axisX = xMin <= 0 && xMax >= 0 ? mapX(0) : plotX
+        await drawLine(plotX - 8, axisY, plotX + plotW + 12, axisY, {
+          color: 'black',
+          size: 's',
+          dash: 'draw',
+          arrowEnd: true,
+          animate: true,
+        })
+        await drawLine(axisX, plotY + plotH + 8, axisX, plotY - 12, {
+          color: 'black',
+          size: 's',
+          dash: 'draw',
+          arrowEnd: true,
+          animate: true,
+        })
+
+        // Min/Max tick labels
+        const addTickLabel = (x: number, y: number, txt: string, align: 'start' | 'middle' | 'end' = 'middle') => {
+          const tid = createShapeId()
+          editor.createShape({
+            id: tid,
+            type: 'text',
+            x,
+            y,
+            meta,
+            props: {
+              richText: toRichText(txt),
+              color: 'grey',
+              size: 's',
+              font: 'draw',
+              autoSize: false,
+              w: 48,
+              textAlign: align,
+            },
+          })
+          createdIds.push(tid)
+        }
+        addTickLabel(plotX - 24, axisY + 6, String(Number(xMin.toFixed(1))), 'middle')
+        addTickLabel(plotX + plotW - 24, axisY + 6, String(Number(xMax.toFixed(1))), 'middle')
+        addTickLabel(axisX - 54, plotY - 10, String(Number(yMax.toFixed(1))), 'end')
+        addTickLabel(axisX - 54, plotY + plotH - 12, String(Number(yMin.toFixed(1))), 'end')
+
+        // Plot each mathematical curve
+        const curves = action.curves || []
+        let legendY = originY + 58
+        for (const curve of curves) {
+          const fn = compileMathExpr(curve.expr)
+          if (!fn) continue
+
+          const col = validColor(curve.color || baseColor)
+          const samples = 90
+          const segments: TLDrawShapeSegment[] = []
+          let currentPts: Array<{ x: number; y: number }> = []
+          let prevPy: number | null = null
+
+          for (let i = 0; i <= samples; i++) {
+            const xVal = xMin + (i / samples) * (xMax - xMin)
+            let yVal: number
+            try {
+              yVal = fn(xVal)
+            } catch {
+              yVal = NaN
+            }
+
+            const yMargin = (yMax - yMin) * 0.08
+            const inRange =
+              Number.isFinite(yVal) &&
+              yVal >= yMin - yMargin &&
+              yVal <= yMax + yMargin
+
+            if (!inRange) {
+              if (currentPts.length >= 2) {
+                segments.push({ type: 'free', points: currentPts })
+              }
+              currentPts = []
+              prevPy = null
+              continue
+            }
+
+            const px = mapX(xVal) - plotX
+            const py = mapY(yVal) - plotY
+            if (prevPy !== null && Math.abs(py - prevPy) > plotH * 0.72) {
+              if (currentPts.length >= 2) {
+                segments.push({ type: 'free', points: currentPts })
+              }
+              currentPts = []
+            }
+            currentPts.push({ x: Number(px.toFixed(2)), y: Number(py.toFixed(2)) })
+            prevPy = py
+          }
+
+          if (currentPts.length >= 2) {
+            segments.push({ type: 'free', points: currentPts })
+          }
+
+          if (segments.length > 0) {
+            const curveId = createShapeId()
+            editor.createShape({
+              id: curveId,
+              type: 'draw',
+              x: plotX,
+              y: plotY,
+              opacity: 0.3,
+              meta,
+              props: {
+                color: col,
+                fill: 'none',
+                dash: curve.dashed ? 'dashed' : 'draw',
+                size: 'm',
+                segments: [
+                  {
+                    type: segments[0].type,
+                    points: segments[0].points.slice(0, 1),
+                  },
+                ],
+                isComplete: true,
+                isClosed: false,
+                isPen: false,
+              },
+            })
+            createdIds.push(curveId)
+            await animateCurveDraw(editor, curveId, segments, 340)
+          }
+
+          if (curve.label) {
+            const legId = createShapeId()
+            editor.createShape({
+              id: legId,
+              type: 'text',
+              x: originX + cardW - 220,
+              y: legendY + 10,
+              opacity: 0.05,
+              meta,
+              props: {
+                richText: rich(curve.label),
+                color: col,
+                size: 's',
+                font: 'draw',
+                autoSize: false,
+                w: 196,
+                textAlign: 'end',
+              },
+            })
+            createdIds.push(legId)
+            await animateSlideFade(editor, legId, 'text', legendY, 130, 10)
+            legendY += 24
+          }
+        }
+
+        // Plot highlighted points (roots, vertices, intersections)
+        for (const pt of action.plotPoints || []) {
+          if (pt.x < xMin || pt.x > xMax || pt.y < yMin || pt.y > yMax) continue
+          const cx = mapX(pt.x)
+          const cy = mapY(pt.y)
+          const col = validColor(pt.color || 'red')
+
+          const dotId = createShapeId()
+          editor.createShape({
+            id: dotId,
+            type: 'geo',
+            x: cx - 6,
+            y: cy - 6,
+            opacity: 0.05,
+            meta,
+            props: {
+              geo: 'ellipse',
+              w: 12,
+              h: 12,
+              color: col,
+              fill: 'solid',
+              size: 's',
+            },
+          })
+          createdIds.push(dotId)
+          await animatePopBox(editor, dotId, { x: cx - 6, y: cy - 6, w: 12, h: 12 }, 150)
+
+          if (pt.label) {
+            const lblY = cy - 28
+            const lblId = createShapeId()
+            editor.createShape({
+              id: lblId,
+              type: 'text',
+              x: cx + 10,
+              y: lblY + 10,
+              opacity: 0.05,
+              meta,
+              props: {
+                richText: rich(pt.label),
+                color: col,
+                size: 's',
+                font: 'draw',
+                autoSize: false,
+                w: 160,
+                textAlign: 'start',
+              },
+            })
+            createdIds.push(lblId)
+            await animateSlideFade(editor, lblId, 'text', lblY, 130, 10)
+          }
         }
 
         blockCursor = { x: originX, y: originY + cardH + 56 }

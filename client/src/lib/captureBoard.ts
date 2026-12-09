@@ -50,12 +50,18 @@ function resolveTargetShapes(
   editor: Editor,
   preference: CapturePreference
 ): { shapeIds: TLShapeId[]; effectiveMode: string } {
-  const allIds = [...editor.getCurrentPageShapeIds()]
+  const allIds = [...editor.getCurrentPageShapeIds()].filter((id) => {
+    const s = editor.getShape(id)
+    return s && !s.meta?.isPaperTemplate
+  })
   if (allIds.length === 0) {
     return { shapeIds: [], effectiveMode: 'empty' }
   }
 
-  const selectedIds = editor.getSelectedShapeIds()
+  const selectedIds = editor.getSelectedShapeIds().filter((id) => {
+    const s = editor.getShape(id)
+    return s && !s.meta?.isPaperTemplate
+  })
 
   if (preference === 'selection') {
     if (selectedIds.length > 0) {
@@ -89,11 +95,14 @@ function resolveTargetShapes(
     return { shapeIds: selectedIds, effectiveMode: 'auto (selection)' }
   }
 
-  const pageBounds = editor.getCurrentPageBounds()
+  const contentBoxes = allIds
+    .map((id) => editor.getShapePageBounds(id))
+    .filter((b): b is Box => Boolean(b))
+  const contentBounds = combineBounds(contentBoxes)
   if (
-    pageBounds &&
-    pageBounds.w <= MAX_AUTO_BOARD_SPAN &&
-    pageBounds.h <= MAX_AUTO_BOARD_SPAN
+    contentBounds &&
+    contentBounds.w <= MAX_AUTO_BOARD_SPAN &&
+    contentBounds.h <= MAX_AUTO_BOARD_SPAN
   ) {
     return { shapeIds: allIds, effectiveMode: 'auto (whole board)' }
   }

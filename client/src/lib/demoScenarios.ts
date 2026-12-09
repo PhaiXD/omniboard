@@ -145,4 +145,55 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       ],
     }),
   },
+  {
+    id: 'parabola',
+    label: 'Demo: Parabola Graph',
+    prompt: 'Plot the parabola y = x^2 - 4x + 3 and quiz me on its vertex.',
+    buildResponse: () => ({
+      subject: 'Algebra · Graphing',
+      reply:
+        "I've plotted $$y = x^2 - 4x + 3$$ on the coordinate grid along with its roots $(1, 0)$ and $(3, 0)$.\n\nNotice the symmetry halfway between the roots! Try the quick check below before revealing the vertex.",
+      actions: [
+        {
+          type: 'plot_graph',
+          title: 'Parabola: y = x² - 4x + 3',
+          color: 'blue',
+          xRange: [-1, 5],
+          yRange: [-2, 6],
+          curves: [
+            {
+              expr: 'x^2 - 4*x + 3',
+              label: 'y = x² - 4x + 3',
+              color: 'blue',
+            },
+          ],
+          plotPoints: [
+            { x: 1, y: 0, label: 'Root (1, 0)', color: 'green' },
+            { x: 3, y: 0, label: 'Root (3, 0)', color: 'green' },
+            { x: 2, y: -1, label: 'Vertex (2, -1)', color: 'red' },
+          ],
+        },
+      ],
+      checkpoint: {
+        question: 'Based on symmetry between roots x = 1 and x = 3, where is the vertex?',
+        options: [
+          {
+            label: '(2, -1)',
+            isCorrect: true,
+            feedback: 'Spot on! Midpoint x = (1 + 3)/2 = 2, and y = 2² - 4(2) + 3 = -1.',
+          },
+          {
+            label: '(0, 3)',
+            isCorrect: false,
+            feedback: '(0, 3) is the y-intercept, not the lowest turning point.',
+          },
+          {
+            label: '(2, 0)',
+            isCorrect: false,
+            feedback: 'x = 2 is right, now plug x = 2 into x² - 4x + 3!',
+          },
+        ],
+      },
+    }),
+  },
 ]

@@ -135,6 +135,20 @@ export const GeometryVectorSchema = z.object({
   color: SafeColorSchema.optional(),
 })
 
+export const GraphCurveSchema = z.object({
+  expr: z.string(),
+  label: z.string().optional(),
+  color: SafeColorSchema.optional(),
+  dashed: z.boolean().optional(),
+})
+
+export const GraphPointSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  label: z.string().optional(),
+  color: SafeColorSchema.optional(),
+})
+
 export const DrawActionSchema = z.object({
   type: z.enum([
     'highlight_shape',
@@ -142,6 +156,7 @@ export const DrawActionSchema = z.object({
     'step_card',
     'equation_steps',
     'geometry_diagram',
+    'plot_graph',
     'flowchart',
     'callout_note',
   ]),
@@ -174,6 +189,21 @@ export const DrawActionSchema = z.object({
   points: z.array(GeometryPointSchema).optional(),
   segments: z.array(GeometrySegmentSchema).optional(),
   vectors: z.array(GeometryVectorSchema).optional(),
+  xRange: z.tuple([z.number(), z.number()]).optional(),
+  yRange: z.tuple([z.number(), z.number()]).optional(),
+  curves: z.array(GraphCurveSchema).optional(),
+  plotPoints: z.array(GraphPointSchema).optional(),
+})
+
+export const CheckpointOptionSchema = z.object({
+  label: z.string(),
+  isCorrect: z.boolean().optional(),
+  feedback: z.string().optional(),
+})
+
+export const CheckpointSchema = z.object({
+  question: z.string(),
+  options: z.array(CheckpointOptionSchema).min(2).max(4),
 })
 
 export const SearchSourceSchema = z.object({
@@ -186,6 +216,7 @@ export const TutorResponseSchema = z.object({
   reply: z.string(),
   subject: z.string().optional(),
   actions: z.array(DrawActionSchema).default([]),
+  checkpoint: CheckpointSchema.optional(),
   modelUsed: z.string().optional(),
   searchQuery: z.string().optional(),
   sources: z.array(SearchSourceSchema).optional(),

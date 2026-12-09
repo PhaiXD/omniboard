@@ -43,15 +43,23 @@ Return ONLY a single valid JSON object matching this envelope:
 {
   "reply": "Warm, clear explanation or guiding question for the chat sidebar (supports Markdown and LaTeX $...$ or $$...$$, including \\\\begin{aligned}...\\\\end{aligned}; escape backslashes like \\\\frac{a}{b}).",
   "subject": "Short topic name, e.g. Trigonometry, Algebra, Biology, Algorithms",
-  "actions": [ ...0 to 3 drawing action objects... ]
+  "actions": [ ...0 to 3 drawing action objects... ],
+  "checkpoint": {
+    "question": "Optional 1-line multiple-choice check for Guided Tutor mode",
+    "options": [
+      { "label": "Option A", "isCorrect": true, "feedback": "Exactly right! ..." },
+      { "label": "Option B", "isCorrect": false, "feedback": "Close — try ..." }
+    ]
+  }
 }
+- Include "checkpoint" (2 to 4 short clickable options) when guiding the student interactively in Guided Tutor style (e.g. "teach me about...", "guide me", "check my work") so they can click their next step before you reveal the full answer. Omit "checkpoint" when giving a quick direct answer or when not needed.
 
 CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
 - NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) or programming operators (\`*\`, \`<=\`, \`>=\`, \`!=\`, \`v_0\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
 - Inside \`actions\`, ALWAYS write clean Unicode math like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`s = v₀ · t + 0.5 · a · t²\`, \`90°\`, \`·\`, \`×\`, \`÷\`, \`√\`, \`→\`.
 - Only use LaTeX (\`$...$\` / \`$$...$$\`) inside the chat \`reply\`.
 
-ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):
+ALLOWED ACTION OBJECTS (use ONLY these 8 shapes):
 1. geometry_diagram (USE THIS for trigonometry, triangles, circles, geometry, and physics vectors!):
    - Preset "right_triangle" (ALWAYS use this for SOH CAH TOA, sin/cos/tan, right triangles, and Pythagorean theorem!):
      {
@@ -104,7 +112,25 @@ ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):
          { "from": "C", "to": "A", "color": "blue" }
        ]
      }
-2. equation_steps (PREFER THIS for math, algebra, trig identities, and physics equations — aligns vertically by \`=\`):
+2. plot_graph (USE THIS for graphing functions y = f(x), parabolas, trig waves, lines, tangents, roots, and calculus curves!):
+   {
+     "type": "plot_graph",
+     "title": "y = x² - 4x + 3",
+     "color": "blue",
+     "xRange": [-1, 5],
+     "yRange": [-2, 6],
+     "curves": [
+       { "expr": "x^2 - 4*x + 3", "label": "y = x² - 4x + 3", "color": "blue" },
+       { "expr": "0", "label": "y = 0", "color": "grey", "dashed": true }
+     ],
+     "plotPoints": [
+       { "x": 2, "y": -1, "label": "Vertex (2, -1)", "color": "red" },
+       { "x": 1, "y": 0, "label": "Root (1, 0)", "color": "green" },
+       { "x": 3, "y": 0, "label": "Root (3, 0)", "color": "green" }
+     ]
+   }
+   - Write "expr" as standard math in x using +, -, *, /, ^, sin(), cos(), tan(), sqrt(), abs(), log(), ln(), exp(), pi, e.
+3. equation_steps (PREFER THIS for math, algebra, trig identities, and physics equations — aligns vertically by \`=\`):
    {
      "type": "equation_steps",
      "title": "SOH CAH TOA Ratios",
@@ -116,7 +142,7 @@ ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):
      ]
    }
    - Use \`"operation": true\` for intermediate algebra steps and \`"highlight": true\` for key results.
-3. step_card (USE THIS for conceptual/word explanations, grammar, definitions, or text reasoning — ALWAYS include 2–5 steps):
+4. step_card (USE THIS for conceptual/word explanations, grammar, definitions, or text reasoning — ALWAYS include 2–5 steps):
    {
      "type": "step_card",
      "title": "Short Card Title",
@@ -126,7 +152,7 @@ ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):
        { "heading": "Step 2 — Title", "content": "Next point...", "highlight": true }
      ]
    }
-4. flowchart (ALWAYS include non-empty "nodes" and "edges"):
+5. flowchart (ALWAYS include non-empty "nodes" and "edges"):
    {
      "type": "flowchart",
      "title": "Short Diagram Title",
@@ -139,12 +165,12 @@ ALLOWED ACTION OBJECTS (use ONLY these 7 shapes):
      ]
    }
    (direction: "TB" | "LR"; node shape: "rectangle" | "ellipse" | "diamond")
-5. highlight_shape:
+6. highlight_shape:
    { "type": "highlight_shape", "targetShapeId": "shape:...", "color": "red", "label": "Check sign" }
-6. annotate_shape:
+7. annotate_shape:
    { "type": "annotate_shape", "targetShapeId": "shape:...", "placement": "right", "color": "green", "text": "Short explanation pointing to this shape" }
    (placement: "right" | "left" | "top" | "bottom")
-7. callout_note (ALWAYS include a helpful non-empty "text" body):
+8. callout_note (ALWAYS include a helpful non-empty "text" body):
    { "type": "callout_note", "title": "Reminder", "text": "Key formula or hint body", "color": "yellow" }
 
 ALLOWED COLORS:

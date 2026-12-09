@@ -104,6 +104,31 @@ export interface GeometryVector {
   color?: TldrawColor
 }
 
+export interface GraphCurve {
+  expr: string
+  label?: string
+  color?: TldrawColor
+  dashed?: boolean
+}
+
+export interface GraphPoint {
+  x: number
+  y: number
+  label?: string
+  color?: TldrawColor
+}
+
+export interface CheckpointOption {
+  label: string
+  isCorrect?: boolean
+  feedback?: string
+}
+
+export interface Checkpoint {
+  question: string
+  options: CheckpointOption[]
+}
+
 export interface DrawAction {
   type:
     | 'highlight_shape'
@@ -111,6 +136,7 @@ export interface DrawAction {
     | 'step_card'
     | 'equation_steps'
     | 'geometry_diagram'
+    | 'plot_graph'
     | 'flowchart'
     | 'callout_note'
   targetShapeId?: string
@@ -139,6 +165,10 @@ export interface DrawAction {
   points?: GeometryPoint[]
   segments?: GeometrySegment[]
   vectors?: GeometryVector[]
+  xRange?: [number, number]
+  yRange?: [number, number]
+  curves?: GraphCurve[]
+  plotPoints?: GraphPoint[]
 }
 
 export interface SearchSource {
@@ -151,6 +181,7 @@ export interface TutorResponse {
   reply: string
   subject?: string
   actions: DrawAction[]
+  checkpoint?: Checkpoint
   modelUsed?: string
   searchQuery?: string
   sources?: SearchSource[]
@@ -164,9 +195,50 @@ export interface ChatMessage {
   actionsCount?: number
   createdShapeIds?: string[]
   captureMode?: string
+  checkpoint?: Checkpoint
+  selectedCheckpointIndex?: number
   searchQuery?: string
   sources?: SearchSource[]
   error?: boolean
+}
+
+export type DocumentFormat = 'whiteboard' | 'paper'
+export type PaperStyle = 'blank' | 'ruled' | 'grid'
+
+export interface WorkspaceFolder {
+  id: string
+  name: string
+  color: string
+  createdAt: number
+}
+
+export interface WorkspaceDocument {
+  id: string
+  title: string
+  folderId: string
+  format: DocumentFormat
+  paperStyle?: PaperStyle
+  pageCount?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ChatSession {
+  id: string
+  title: string
+  messages: ChatMessage[]
+  createdAt: number
+  updatedAt: number
+}
+
+export type PanelDockMode = 'dock-right' | 'dock-left' | 'floating'
+
+export interface PanelLayout {
+  dock: PanelDockMode
+  x: number
+  y: number
+  w: number
+  h: number
 }
 
 export interface ProviderHealthInfo {

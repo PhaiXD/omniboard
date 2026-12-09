@@ -1,4 +1,4 @@
-import { toRichText, type Editor, type TLShapeId } from 'tldraw'
+import { toRichText, type Editor, type TLDrawShapeSegment, type TLShapeId } from 'tldraw'
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3)
@@ -180,6 +180,55 @@ export function animateHighlightSweep(
       type: 'geo',
       opacity,
       props: { w },
+    })
+  })
+}
+
+/**
+ * Manim-style left-to-right curve plotting reveal for TLDraw 'draw' shapes.
+ */
+export function animateCurveDraw(
+  editor: Editor,
+  id: TLShapeId,
+  fullSegments: TLDrawShapeSegment[],
+  durationMs = 340
+): Promise<void> {
+  const flatPoints: Array<{ segIdx: number; ptIdx: number }> = []
+  fullSegments.forEach((seg, segIdx) => {
+    seg.points.forEach((_pt, ptIdx) => {
+      flatPoints.push({ segIdx, ptIdx })
+    })
+  })
+
+  if (flatPoints.length <= 1) return Promise.resolve()
+
+  return runTween(editor, id, durationMs, (rawT) => {
+    const p = easeInOutCubic(rawT)
+    const count =
+      rawT >= 1 ? flatPoints.length : Math.max(2, Math.ceil(flatPoints.length * p))
+    const cutoff = flatPoints[count - 1]
+    const partialSegments: TLDrawShapeSegment[] = []
+
+    for (let s = 0; s <= cutoff.segIdx; s++) {
+      const sourceSeg = fullSegments[s]
+      const endSlice =
+        s < cutoff.segIdx ? sourceSeg.points.length : cutoff.ptIdx + 1
+      const pts = sourceSeg.points.slice(0, endSlice)
+      if (pts.length > 0) {
+        partialSegments.push({
+          type: sourceSeg.type,
+          points: pts,
+        })
+      }
+    }
+
+    editor.updateShape({
+      id,
+      type: 'draw',
+      opacity: clamp01(0.3 + 0.7 * easeOutCubic(rawT)),
+      props: {
+        segments: partialSegments,
+      },
     })
   })
 }

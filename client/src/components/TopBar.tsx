@@ -1,18 +1,30 @@
 import {
   Crosshair,
   Eraser,
+  FileText,
+  FolderOpen,
+  Grid3x3,
+  Infinity as InfinityIcon,
   KeyRound,
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
 } from 'lucide-react'
-import type { AISettings, HealthStatus } from '../types/protocol'
+import type {
+  AISettings,
+  HealthStatus,
+  WorkspaceDocument,
+} from '../types/protocol'
 
 interface TopBarProps {
   health: HealthStatus | null
   aiSettings: AISettings
   hasActiveKey: boolean
+  activeDoc: WorkspaceDocument
+  isGridMode: boolean
   sidebarOpen: boolean
+  onOpenLibrary: () => void
+  onToggleGrid: () => void
   onToggleSidebar: () => void
   onFocusAI: () => void
   onClearAI: () => void
@@ -24,7 +36,11 @@ export function TopBar({
   health,
   aiSettings,
   hasActiveKey,
+  activeDoc,
+  isGridMode,
   sidebarOpen,
+  onOpenLibrary,
+  onToggleGrid,
   onToggleSidebar,
   onFocusAI,
   onClearAI,
@@ -41,24 +57,44 @@ export function TopBar({
     : Boolean(aiSettings.geminiApiKey.trim())
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-      <div className="flex items-center gap-2.5">
-        <div className="flex items-center gap-2">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
             <Sparkles className="h-4 w-4" />
           </div>
           <span className="text-sm font-bold tracking-tight text-slate-900">
             OmniBoard
           </span>
-          <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 sm:inline-block">
-            AI Whiteboard Tutor
-          </span>
         </div>
 
         <button
           type="button"
+          onClick={onOpenLibrary}
+          className="inline-flex max-w-[210px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 transition hover:border-indigo-300 hover:bg-indigo-50/50"
+          title="Open Files & Folders Library"
+        >
+          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+          <span className="truncate">{activeDoc.title}</span>
+          <span className="hidden items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200 md:inline-flex">
+            {activeDoc.format === 'paper' ? (
+              <>
+                <FileText className="h-2.5 w-2.5 text-sky-600" />
+                Paper
+              </>
+            ) : (
+              <>
+                <InfinityIcon className="h-2.5 w-2.5 text-indigo-600" />
+                Board
+              </>
+            )}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenApiKey}
-          className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+          className={`hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition lg:flex ${
             hasActiveKey
               ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
               : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
@@ -75,14 +111,28 @@ export function TopBar({
             }`}
           />
           {hasActiveKey
-            ? `${providerName} Ready (${activeModel})`
+            ? `${providerName} · ${activeModel}`
             : health === null
               ? 'Connecting...'
-              : `Demo Mode · Set ${providerName} Key`}
+              : `Demo · Set ${providerName} Key`}
         </button>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleGrid}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+            isGridMode
+              ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+          title="Toggle graph-paper grid background"
+        >
+          <Grid3x3 className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">Grid</span>
+        </button>
+
         <button
           type="button"
           onClick={onOpenApiKey}
@@ -101,7 +151,7 @@ export function TopBar({
           title="Zoom camera to the latest AI drawings"
         >
           <Crosshair className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Focus AI</span>
+          <span className="hidden xl:inline">Focus AI</span>
         </button>
 
         <button
@@ -112,14 +162,14 @@ export function TopBar({
           title="Remove only AI-generated drawings (keeps your work)"
         >
           <Eraser className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Clear AI Drawings</span>
+          <span className="hidden xl:inline">Clear AI</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleSidebar}
           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-200"
-          title={sidebarOpen ? 'Collapse AI Tutor panel' : 'Open AI Tutor panel'}
+          title={sidebarOpen ? 'Hide AI Tutor panel' : 'Show AI Tutor panel'}
         >
           {sidebarOpen ? (
             <PanelRightClose className="h-3.5 w-3.5" />
