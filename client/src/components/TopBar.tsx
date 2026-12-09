@@ -1,34 +1,48 @@
 import {
   Crosshair,
   Eraser,
+  KeyRound,
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
 } from 'lucide-react'
-import type { HealthStatus } from '../types/protocol'
+import type { AISettings, HealthStatus } from '../types/protocol'
 
 interface TopBarProps {
   health: HealthStatus | null
+  aiSettings: AISettings
+  hasActiveKey: boolean
   sidebarOpen: boolean
   onToggleSidebar: () => void
   onFocusAI: () => void
   onClearAI: () => void
+  onOpenApiKey: () => void
   hasAIShapes: boolean
 }
 
 export function TopBar({
   health,
+  aiSettings,
+  hasActiveKey,
   sidebarOpen,
   onToggleSidebar,
   onFocusAI,
   onClearAI,
+  onOpenApiKey,
   hasAIShapes,
 }: TopBarProps) {
-  const ready = health?.ok && health.hasApiKey
+  const isOpenAI = aiSettings.provider === 'openai'
+  const providerName = isOpenAI ? 'OpenAI' : 'Gemini'
+  const activeModel = isOpenAI
+    ? aiSettings.openaiModel || health?.providers?.openai?.defaultModel || 'gpt-4o-mini'
+    : aiSettings.geminiModel || health?.providers?.gemini?.defaultModel || health?.model || 'gemini-3-flash-preview'
+  const hasCustomKey = isOpenAI
+    ? Boolean(aiSettings.openaiApiKey.trim())
+    : Boolean(aiSettings.geminiApiKey.trim())
 
   return (
     <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
             <Sparkles className="h-4 w-4" />
@@ -41,32 +55,44 @@ export function TopBar({
           </span>
         </div>
 
-        <div
-          className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-            ready
-              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-              : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+        <button
+          type="button"
+          onClick={onOpenApiKey}
+          className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+            hasActiveKey
+              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+              : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
           }`}
           title={
-            ready
-              ? `Connected to ${health?.model}`
-              : 'Add GEMINI_API_KEY in .env to enable live AI tutoring, or use Demo buttons in the sidebar.'
+            hasActiveKey
+              ? `${providerName} Ready (${activeModel}) — ${hasCustomKey ? 'Custom browser key' : 'Server .env key'}. Click to change.`
+              : 'Click to set your Gemini or OpenAI API key'
           }
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              ready ? 'bg-emerald-500' : 'bg-amber-500'
+              hasActiveKey ? 'bg-emerald-500' : 'bg-amber-500'
             }`}
           />
-          {ready
-            ? `Gemini Ready (${health?.model})`
+          {hasActiveKey
+            ? `${providerName} Ready (${activeModel})`
             : health === null
               ? 'Connecting...'
-              : 'Demo Mode (Add GEMINI_API_KEY)'}
-        </div>
+              : `Demo Mode · Set ${providerName} Key`}
+        </button>
       </div>
 
       <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenApiKey}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700"
+          title="Configure Gemini or OpenAI API key"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">API Key</span>
+        </button>
+
         <button
           type="button"
           onClick={onFocusAI}

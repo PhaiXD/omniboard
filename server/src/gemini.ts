@@ -1,12 +1,14 @@
 import { GoogleGenAI, type Content, type Part } from '@google/genai'
-import { buildSystemPrompt } from './prompt.js'
 import {
-  DrawActionSchema,
-  type DrawAction,
-  type TutorRequest,
-  type TutorResponse,
-} from './schema.js'
-import { searchInternet, type SearchSource } from './search.js'
+  formatBoardSummary,
+  formatSearchResultsForModel,
+  parseAndValidateTutorJson,
+  ProviderApiError,
+  salvageReplyFromMalformedJson,
+} from './parser.js'
+import { buildSystemPrompt } from './prompt.js'
+import type { TutorRequest, TutorResponse } from './schema.js'
+import { searchInternet } from './search.js'
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview'
 export const DEFAULT_FALLBACK_MODELS = [
@@ -15,18 +17,9 @@ export const DEFAULT_FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
 ]
 
+export { ProviderApiError as GeminiApiError }
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-export class GeminiApiError extends Error {
-  status: number
-  code: string
-
-  constructor(message: string, status = 500, code = 'AI_ERROR') {
-    super(message)
-    this.status = status
-    this.code = code
-  }
-}
 
 function parseGeminiError(err: unknown): {
   status: number
@@ -56,6 +49,11 @@ function parseGeminiError(err: unknown): {
   }
 
   const upper = `${apiStatus} ${cleanMessage}`.toUpperCase()
+  const isInvalidKey =
+    status === 401 ||
+    status === 403 ||
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('API KEY NOT VALID')
   const isUnavailable =
     status === 503 ||
     upper.includes('UNAVAILABLE') ||
@@ -66,18 +64,22 @@ function parseGeminiError(err: unknown): {
   const isNotFound = status === 404 || upper.includes('NOT_FOUND')
   const isServerErr = status >= 500 && status < 600
 
-  const retryable = isUnavailable || isRateLimit || isNotFound || isServerErr
+  const retryable = !isInvalidKey && (isUnavailable || isRateLimit || isNotFound || isServerErr)
 
   let code = 'AI_ERROR'
-  if (isUnavailable) code = 'MODEL_UNAVAILABLE'
+  if (isInvalidKey) code = 'INVALID_API_KEY'
+  else if (isUnavailable) code = 'MODEL_UNAVAILABLE'
   else if (isRateLimit) code = 'RATE_LIMITED'
   else if (isNotFound) code = 'MODEL_NOT_FOUND'
 
   return { status, code, message: cleanMessage, retryable }
 }
 
-function getModelCandidates(): string[] {
-  const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL
+function getModelCandidates(overrideModel?: string): string[] {
+  const primary =
+    overrideModel?.trim() ||
+    process.env.GEMINI_MODEL?.trim() ||
+    DEFAULT_GEMINI_MODEL
   const envFallbacks = process.env.GEMINI_FALLBACK_MODELS
     ? process.env.GEMINI_FALLBACK_MODELS.split(',')
         .map((m) => m.trim())
@@ -85,100 +87,6 @@ function getModelCandidates(): string[] {
     : DEFAULT_FALLBACK_MODELS
 
   return [...new Set([primary, ...envFallbacks])]
-}
-
-function hasDegenerationLoop(text: string): boolean {
-  const cleaned = text.replace(/https?:\/\/\S+/g, '')
-  if (/[a-z0-9]{45,}/i.test(cleaned)) {
-    return true
-  }
-  if (/(.{12,80}?)\1{4,}/.test(cleaned)) {
-    return true
-  }
-  return false
-}
-
-function stripJsonCodeFences(rawText: string): string {
-  const trimmed = rawText.trim()
-  if (trimmed.startsWith('```')) {
-    return trimmed
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '')
-      .trim()
-  }
-  return trimmed
-}
-
-function parseAndValidateTutorJson(
-  rawText: string,
-  modelUsed: string,
-  allowSearch: boolean
-): TutorResponse | null {
-  const cleaned = stripJsonCodeFences(rawText)
-  if (!cleaned || hasDegenerationLoop(cleaned)) {
-    return null
-  }
-
-  try {
-    const parsedJson = JSON.parse(cleaned)
-
-    if (
-      allowSearch &&
-      typeof parsedJson?.searchQuery === 'string' &&
-      parsedJson.searchQuery.trim()
-    ) {
-      return {
-        reply: '',
-        actions: [],
-        searchQuery: parsedJson.searchQuery.trim(),
-        modelUsed,
-      }
-    }
-
-    if (
-      typeof parsedJson?.reply !== 'string' ||
-      !parsedJson.reply.trim() ||
-      hasDegenerationLoop(parsedJson.reply)
-    ) {
-      return null
-    }
-
-    const validActions: DrawAction[] = []
-    if (Array.isArray(parsedJson.actions)) {
-      for (const item of parsedJson.actions) {
-        const res = DrawActionSchema.safeParse(item)
-        if (res.success) {
-          validActions.push(res.data)
-        }
-      }
-    }
-
-    return {
-      reply: parsedJson.reply.trim(),
-      subject:
-        typeof parsedJson.subject === 'string' && parsedJson.subject.trim()
-          ? parsedJson.subject.trim()
-          : undefined,
-      actions: validActions,
-      modelUsed,
-    }
-  } catch {
-    return null
-  }
-}
-
-function salvageReplyFromMalformedJson(rawText: string): string | null {
-  const match = rawText.match(/"reply"\s*:\s*"((?:\\.|[^"\\])*)"/)
-  if (!match) return null
-  try {
-    const decoded = JSON.parse(`"${match[1]}"`)
-    if (typeof decoded === 'string' && decoded.trim() && !hasDegenerationLoop(decoded)) {
-      return decoded
-    }
-  } catch {
-    // ignore
-  }
-  return null
 }
 
 async function callGeminiWithFallback(
@@ -227,7 +135,7 @@ async function callGeminiWithFallback(
           retryable: true,
         }
         console.warn(
-          `[OmniBoard] Model ${candidate} returned malformed/degenerate JSON (attempt ${attempt}/${maxAttempts}), retrying/falling back...`
+          `[OmniBoard] Gemini ${candidate} returned malformed/degenerate JSON (attempt ${attempt}/${maxAttempts}), retrying/falling back...`
         )
         if (idx === 0 && attempt < maxAttempts) {
           await sleep(500)
@@ -237,7 +145,7 @@ async function callGeminiWithFallback(
       } catch (err) {
         lastParsedError = parseGeminiError(err)
         if (!lastParsedError.retryable) {
-          throw new GeminiApiError(
+          throw new ProviderApiError(
             lastParsedError.message,
             lastParsedError.status,
             lastParsedError.code
@@ -252,7 +160,7 @@ async function callGeminiWithFallback(
 
         if (isTransientPrimary) {
           console.warn(
-            `[OmniBoard] Model ${candidate} busy (${lastParsedError.code}), retrying once in 800ms...`
+            `[OmniBoard] Gemini ${candidate} busy (${lastParsedError.code}), retrying once in 800ms...`
           )
           await sleep(800)
           continue
@@ -261,7 +169,7 @@ async function callGeminiWithFallback(
         const nextModel = models[idx + 1]
         if (nextModel) {
           console.warn(
-            `[OmniBoard] Model ${candidate} unavailable (${lastParsedError.code}), trying ${nextModel}...`
+            `[OmniBoard] Gemini ${candidate} unavailable (${lastParsedError.code}), trying ${nextModel}...`
           )
         }
       }
@@ -276,7 +184,7 @@ async function callGeminiWithFallback(
         actions: [],
       }
     }
-    throw new GeminiApiError(
+    throw new ProviderApiError(
       'The AI returned a malformed response. Please try again.',
       502,
       'MALFORMED_RESPONSE'
@@ -289,39 +197,54 @@ async function callGeminiWithFallback(
     message:
       'All configured Gemini models are currently unavailable. Please try again shortly.',
   }
-  throw new GeminiApiError(
+  throw new ProviderApiError(
     `Gemini models (${models.join(', ')}) are temporarily unavailable: ${errInfo.message}`,
     errInfo.status === 404 ? 503 : errInfo.status,
     errInfo.code
   )
 }
 
-function formatSearchResultsForModel(query: string, sources: SearchSource[]): string {
-  if (sources.length === 0) {
-    return `WEB SEARCH RESULTS for "${query}":
-No results were returned. Answer using your best knowledge and mention clearly if recent real-time verification could not be fetched.`
+export async function verifyGeminiKey(
+  apiKey: string
+): Promise<{ ok: boolean; error?: string }> {
+  const trimmed = apiKey.trim()
+  if (!trimmed) {
+    return { ok: false, error: 'Gemini API key is empty.' }
   }
 
-  const formatted = sources
-    .map(
-      (s, idx) =>
-        `[${idx + 1}] ${s.title}\nURL: ${s.url}\nSummary: ${s.snippet}`
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(trimmed)}`,
+      { signal: AbortSignal.timeout(7000) }
     )
-    .join('\n\n')
-
-  return `WEB SEARCH RESULTS for "${query}":
-${formatted}
-
-Now respond with the final JSON object ("reply", "subject", "actions") grounding your facts in these search results. Do NOT include "searchQuery".`
+    if (res.ok) {
+      return { ok: true }
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string }
+    }
+    return {
+      ok: false,
+      error: data?.error?.message || `Gemini returned HTTP ${res.status}`,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error verifying Gemini key',
+    }
+  }
 }
 
-export async function askGeminiTutor(input: TutorRequest): Promise<TutorResponse> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim()
-  if (!apiKey) {
-    throw new GeminiApiError('MISSING_API_KEY', 503, 'MISSING_API_KEY')
+export async function askGeminiTutor(
+  input: TutorRequest,
+  overrides?: { apiKey?: string; model?: string }
+): Promise<TutorResponse> {
+  const apiKey = overrides?.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim()
+  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    throw new ProviderApiError('MISSING_API_KEY', 503, 'MISSING_API_KEY')
   }
 
-  const models = getModelCandidates()
+  const models = getModelCandidates(overrides?.model || input.model)
   const ai = new GoogleGenAI({ apiKey })
 
   const historyContents: Content[] = input.history.map((msg) => ({
@@ -330,14 +253,6 @@ export async function askGeminiTutor(input: TutorRequest): Promise<TutorResponse
   }))
 
   const board = input.board
-  const boardSummaryText = board
-    ? `BOARD SNAPSHOT:
-- Capture mode: ${board.captureMode}
-- Captured shape count: ${board.shapeCount}
-- Shape metadata (use exact \`id\` for highlight_shape / annotate_shape):
-${JSON.stringify(board.shapes, null, 2)}`
-    : 'BOARD SNAPSHOT: No board data provided.'
-
   const userParts: Part[] = []
   if (board?.imageBase64) {
     userParts.push({
@@ -349,7 +264,7 @@ ${JSON.stringify(board.shapes, null, 2)}`
   }
 
   userParts.push({
-    text: `${boardSummaryText}
+    text: `${formatBoardSummary(board)}
 
 STUDENT MESSAGE:
 ${input.message}`,

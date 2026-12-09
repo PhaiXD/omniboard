@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Tldraw, type Editor, type TLShapeId } from 'tldraw'
+import { ApiKeyModal } from './components/ApiKeyModal'
 import { TopBar } from './components/TopBar'
 import { TutorSidebar } from './components/TutorSidebar'
 import { ApiError, fetchHealth, sendTutorMessage } from './lib/api'
@@ -14,7 +15,9 @@ import {
   focusShapes,
   getAIShapeIds,
 } from './lib/drawEngine'
+import { loadAISettings, saveAISettings } from './lib/settings'
 import type {
+  AISettings,
   CapturePreference,
   ChatMessage,
   HealthStatus,
@@ -24,14 +27,29 @@ export default function App() {
   const editorRef = useRef<Editor | null>(null)
   const [editorReady, setEditorReady] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
+  const [aiSettings, setAiSettings] = useState<AISettings>(() => loadAISettings())
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [capturePref, setCapturePref] = useState<CapturePreference>('auto')
-  const [webSearch, setWebSearch] = useState(true)
   const [captureLabel, setCaptureLabel] = useState('Empty board')
+  const [webSearch, setWebSearch] = useState(true)
   const [hasAIShapes, setHasAIShapes] = useState(false)
   const [lastAIShapeIds, setLastAIShapeIds] = useState<TLShapeId[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isLoading, setIsLoading] = useState(false)
+
+  const hasActiveKey = useMemo(() => {
+    if (aiSettings.provider === 'openai') {
+      return Boolean(
+        aiSettings.openaiApiKey.trim() || health?.providers?.openai?.hasEnvKey
+      )
+    }
+    return Boolean(
+      aiSettings.geminiApiKey.trim() ||
+        health?.providers?.gemini?.hasEnvKey ||
+        health?.hasApiKey
+    )
+  }, [aiSettings, health])
 
   const syncBoardStatus = useCallback(() => {
     const editor = editorRef.current
@@ -72,6 +90,11 @@ export default function App() {
     setEditorReady(true)
   }, [])
 
+  const handleSaveSettings = useCallback((next: AISettings) => {
+    setAiSettings(next)
+    saveAISettings(next)
+  }, [])
+
   const handleSend = useCallback(
     async (text: string) => {
       const editor = editorRef.current
@@ -94,8 +117,12 @@ export default function App() {
 
         setMessages((prev) => [...prev, userMsg])
 
+        const isOpenAI = aiSettings.provider === 'openai'
         const response = await sendTutorMessage({
           message: text,
+          provider: aiSettings.provider,
+          model: isOpenAI ? aiSettings.openaiModel : aiSettings.geminiModel,
+          apiKey: isOpenAI ? aiSettings.openaiApiKey : aiSettings.geminiApiKey,
           webSearch,
           history: historyPayload,
           board: snapshot,
@@ -128,7 +155,7 @@ export default function App() {
         let errorText = 'Something went wrong while contacting the AI tutor.'
         if (err instanceof ApiError && err.code === 'MISSING_API_KEY') {
           errorText =
-            'Gemini API key is not configured yet. Add `GEMINI_API_KEY` to `.env` in the project root and restart `npm run dev` — or try one of the **Demo** buttons below!'
+            'API key is not configured yet. Click the **API Key** button in the top bar to enter your **Gemini** or **OpenAI** key — or try one of the **Demo** buttons below!'
         } else if (err instanceof Error) {
           errorText = `Error: ${err.message}`
         }
@@ -146,7 +173,7 @@ export default function App() {
         setIsLoading(false)
       }
     },
-    [capturePref, isLoading, messages, syncBoardStatus, webSearch]
+    [aiSettings, capturePref, isLoading, messages, syncBoardStatus, webSearch]
   )
 
   const handleRunDemo = useCallback(
@@ -229,10 +256,13 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100">
       <TopBar
         health={health}
+        aiSettings={aiSettings}
+        hasActiveKey={hasActiveKey}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onFocusAI={handleFocusAI}
         onClearAI={handleClearAI}
+        onOpenApiKey={() => setApiKeyModalOpen(true)}
         hasAIShapes={hasAIShapes}
       />
 
@@ -250,13 +280,21 @@ export default function App() {
             webSearch={webSearch}
             onWebSearchChange={setWebSearch}
             isLoading={isLoading}
-            health={health}
+            hasActiveKey={hasActiveKey}
             onSend={handleSend}
             onRunDemo={handleRunDemo}
             onJumpToShapes={handleJumpToShapes}
           />
         )}
       </main>
+
+      <ApiKeyModal
+        open={apiKeyModalOpen}
+        settings={aiSettings}
+        health={health}
+        onClose={() => setApiKeyModalOpen(false)}
+        onSave={handleSaveSettings}
+      />
     </div>
   )
 }

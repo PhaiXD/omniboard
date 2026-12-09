@@ -14,7 +14,6 @@ import { DEMO_SCENARIOS, type DemoScenario } from '../lib/demoScenarios'
 import type {
   CapturePreference,
   ChatMessage,
-  HealthStatus,
 } from '../types/protocol'
 import { MathMarkdown } from './MathMarkdown'
 
@@ -26,7 +25,7 @@ interface TutorSidebarProps {
   webSearch: boolean
   onWebSearchChange: (enabled: boolean) => void
   isLoading: boolean
-  health: HealthStatus | null
+  hasActiveKey: boolean
   onSend: (text: string) => void
   onRunDemo: (scenario: DemoScenario) => void
   onJumpToShapes: (shapeIds: string[]) => void
@@ -54,7 +53,7 @@ export function TutorSidebar({
   webSearch,
   onWebSearchChange,
   isLoading,
-  health,
+  hasActiveKey,
   onSend,
   onRunDemo,
   onJumpToShapes,
@@ -145,13 +144,13 @@ export function TutorSidebar({
 
             <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 p-3">
               <div className="text-[11px] font-semibold text-slate-700">
-                {health?.hasApiKey
+                {hasActiveKey
                   ? 'Quick Offline Board Demos'
                   : 'No API Key Yet? Try Interactive Board Demos'}
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 Test animated Tldraw step cards, Dagre flowcharts, and shape
-                highlights without calling Gemini.
+                highlights without calling the AI API.
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {DEMO_SCENARIOS.map((scenario) => (
@@ -329,7 +328,7 @@ export function TutorSidebar({
           </button>
         </div>
 
-        {messages.length > 0 && !health?.hasApiKey && (
+        {messages.length > 0 && !hasActiveKey && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-slate-500">Demo:</span>
             {DEMO_SCENARIOS.map((scenario) => (

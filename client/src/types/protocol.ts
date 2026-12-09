@@ -1,4 +1,14 @@
+export type AIProvider = 'gemini' | 'openai'
+
 export type TutorMode = 'auto' | 'tutor' | 'explain'
+
+export interface AISettings {
+  provider: AIProvider
+  geminiApiKey: string
+  geminiModel: string
+  openaiApiKey: string
+  openaiModel: string
+}
 
 export type CapturePreference = 'auto' | 'all' | 'selection' | 'viewport'
 
@@ -159,8 +169,17 @@ export interface ChatMessage {
   error?: boolean
 }
 
+export interface ProviderHealthInfo {
+  hasEnvKey: boolean
+  defaultModel: string
+}
+
 export interface HealthStatus {
   ok: boolean
   hasApiKey: boolean
   model: string
+  providers?: {
+    gemini: ProviderHealthInfo
+    openai: ProviderHealthInfo
+  }
 }

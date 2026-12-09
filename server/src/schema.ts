@@ -68,6 +68,8 @@ export const HistoryMessageSchema = z.object({
 
 export const TutorRequestSchema = z.object({
   message: z.string().trim().min(1, 'Message cannot be empty'),
+  provider: z.enum(['gemini', 'openai']).default('gemini'),
+  model: z.string().trim().min(1).optional(),
   mode: z.enum(['auto', 'tutor', 'explain']).default('auto'),
   webSearch: z.boolean().default(true),
   history: z.array(HistoryMessageSchema).max(20).default([]),
