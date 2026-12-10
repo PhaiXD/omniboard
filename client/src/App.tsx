@@ -11,6 +11,7 @@ import {
 import { Tldraw, type Editor, type TLShapeId } from 'tldraw'
 import { ApiKeyModal } from './components/ApiKeyModal'
 import { DockableTutorPanel } from './components/DockableTutorPanel'
+import { DraggableStylePanel } from './components/DraggableStylePanel'
 import { FileLibraryView } from './components/FileLibraryView'
 import {
   PaperPageControlsOverlay,
@@ -122,6 +123,7 @@ function PaperOverlayHost() {
 const TLDRAW_COMPONENTS = {
   PageMenu: null,
   InFrontOfTheCanvas: PaperOverlayHost,
+  StylePanel: DraggableStylePanel,
 }
 
 function loadInitialTheme(): AppTheme {
