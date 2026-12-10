@@ -12,7 +12,7 @@ import {
 
 const STORAGE_KEY = 'omniboard_style_panel_v1'
 const EDGE_MARGIN = 8
-const SNAP_THRESHOLD = 18
+const SNAP_THRESHOLD = 24
 
 interface StylePanelPos {
   alignX: 'left' | 'right'
@@ -127,13 +127,6 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       }
       if (distLeft <= SNAP_THRESHOLD) {
         return { alignX: 'left', offsetX: EDGE_MARGIN, y }
-      }
-      if (distRight < distLeft) {
-        return {
-          alignX: 'right',
-          offsetX: Math.max(EDGE_MARGIN, rect.width - panelW - clampedLeft),
-          y,
-        }
       }
       return { alignX: 'left', offsetX: clampedLeft, y }
     },
