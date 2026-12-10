@@ -54,8 +54,8 @@ body,
 }
 
 .dark .omniboard-paper-mode .tl-frame {
-  background-color: #1e293b;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background-color: #ffffff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
 .omniboard-paper-mode .tl-frame-heading {

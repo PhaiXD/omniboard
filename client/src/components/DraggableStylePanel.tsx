@@ -1,14 +1,24 @@
-import { GripHorizontal, Palette, X } from 'lucide-react'
+import { GripHorizontal, Palette, Pencil, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   DefaultColorStyle,
   DefaultStylePanel,
   DefaultStylePanelContent,
   getDefaultColorTheme,
+  useEditor,
   useIsDarkMode,
   useRelevantStyles,
+  type TLDefaultColorStyle,
   type TLUiStylePanelProps,
 } from 'tldraw'
+import {
+  customColorIdToHex,
+  hexToCustomColorId,
+  loadCustomColors,
+  normalizeHex,
+  registerCustomColorInPalette,
+  saveCustomColors,
+} from '../lib/customColors'
 
 const STORAGE_KEY = 'omniboard_style_panel_v1'
 const EDGE_MARGIN = 8
@@ -62,11 +72,203 @@ function loadStylePanelState(): StylePanelState {
 }
 
 export function DraggableStylePanel(props: TLUiStylePanelProps) {
+  const styles = useRelevantStyles()
+
   if (props.isMobile) {
-    return <DefaultStylePanel {...props} />
+    if (!styles) return null
+    return (
+      <DefaultStylePanel {...props}>
+        <DefaultStylePanelContent styles={styles} />
+        <CustomColorsSection
+          activeColorId={
+            styles.get(DefaultColorStyle)?.type === 'shared'
+              ? (styles.get(DefaultColorStyle) as { type: 'shared'; value: string })
+                  .value
+              : undefined
+          }
+          show={styles.get(DefaultColorStyle) !== undefined}
+        />
+      </DefaultStylePanel>
+    )
   }
 
   return <DesktopDraggableStylePanel {...props} />
+}
+
+function CustomColorsSection({
+  activeColorId,
+  show,
+}: {
+  activeColorId?: string
+  show: boolean
+}) {
+  const editor = useEditor()
+  const [customColors, setCustomColors] = useState<string[]>(() =>
+    loadCustomColors()
+  )
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [editMode, setEditMode] = useState(false)
+  const [draftHex, setDraftHex] = useState('#ec4899')
+  const [hexInput, setHexInput] = useState('#ec4899')
+
+  useEffect(() => {
+    saveCustomColors(customColors)
+    for (const hex of customColors) {
+      registerCustomColorInPalette(hexToCustomColorId(hex), hex)
+    }
+  }, [customColors])
+
+  const applyCustomHex = useCallback(
+    (hex: string) => {
+      const colorId = hexToCustomColorId(hex)
+      registerCustomColorInPalette(colorId, hex)
+      editor.markHistoryStoppingPoint('set custom color')
+      editor.setStyleForSelectedShapes(
+        DefaultColorStyle,
+        colorId as TLDefaultColorStyle
+      )
+      editor.setStyleForNextShapes(
+        DefaultColorStyle,
+        colorId as TLDefaultColorStyle
+      )
+    },
+    [editor]
+  )
+
+  const handleAddColor = useCallback(() => {
+    const norm = normalizeHex(hexInput) || normalizeHex(draftHex)
+    if (!norm) return
+    setCustomColors((prev) => (prev.includes(norm) ? prev : [...prev, norm]))
+    setDraftHex(norm)
+    setHexInput(norm)
+    setPickerOpen(false)
+    applyCustomHex(norm)
+  }, [applyCustomHex, draftHex, hexInput])
+
+  const handleRemoveColor = useCallback((hex: string) => {
+    setCustomColors((prev) => prev.filter((c) => c !== hex))
+  }, [])
+
+  if (!show) return null
+
+  return (
+    <div
+      className="border-b border-slate-200/80 px-2 py-1.5 dark:border-slate-700/80"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="mb-1 flex items-center justify-between gap-1">
+        <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+          Custom
+        </span>
+        <div className="flex items-center gap-0.5">
+          {customColors.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setEditMode((v) => !v)}
+              title={editMode ? 'Done removing colors' : 'Remove custom colors'}
+              className={`rounded p-0.5 transition-colors ${
+                editMode
+                  ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/70 dark:text-rose-300'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPickerOpen((v) => !v)}
+            title="Add custom color"
+            aria-label="Add custom color"
+            className={`rounded p-0.5 transition-colors ${
+              pickerOpen
+                ? 'bg-indigo-100 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {customColors.length > 0 && (
+        <div className="grid grid-cols-4 gap-1.5 py-0.5">
+          {customColors.map((hex) => {
+            const cid = hexToCustomColorId(hex)
+            const isActive = activeColorId === cid
+            return (
+              <div key={hex} className="relative flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => applyCustomHex(hex)}
+                  title={hex.toUpperCase()}
+                  className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${
+                    isActive
+                      ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900'
+                      : 'ring-1 ring-black/20 dark:ring-white/25'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+                {editMode && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${hex}`}
+                    onClick={() => handleRemoveColor(hex)}
+                    className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {pickerOpen && (
+        <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200/90 bg-slate-50/90 p-1.5 dark:border-slate-700 dark:bg-slate-800/80">
+          <div className="flex items-center gap-1.5">
+            <input
+              type="color"
+              value={draftHex}
+              onChange={(e) => {
+                setDraftHex(e.target.value)
+                setHexInput(e.target.value)
+              }}
+              aria-label="Pick custom color"
+              className="h-6 w-7 shrink-0 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
+            />
+            <input
+              type="text"
+              value={hexInput}
+              onChange={(e) => {
+                const v = e.target.value
+                setHexInput(v)
+                const norm = normalizeHex(v)
+                if (norm) setDraftHex(norm)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleAddColor()
+                }
+              }}
+              placeholder="#rrggbb"
+              maxLength={7}
+              className="w-full min-w-0 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleAddColor}
+            className="w-full rounded-md bg-indigo-600 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-500"
+          >
+            Add Color
+          </button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
@@ -250,11 +452,17 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
   if (!styles) return null
 
   const colorStyle = styles.get(DefaultColorStyle)
-  const colorTheme = getDefaultColorTheme({ isDarkMode })
+  const colorTheme = getDefaultColorTheme({ isDarkMode }) as unknown as Record<
+    string,
+    { solid?: string }
+  >
+  const sharedColorId =
+    colorStyle?.type === 'shared' ? String(colorStyle.value) : undefined
   const activeColor =
-    colorStyle?.type === 'shared'
-      ? colorTheme[colorStyle.value].solid
-      : colorTheme.black.solid
+    (sharedColorId &&
+      (colorTheme[sharedColorId]?.solid || customColorIdToHex(sharedColorId))) ||
+    colorTheme.black?.solid ||
+    '#1d1d1d'
 
   return (
     <div
@@ -321,6 +529,10 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
             </button>
           </div>
           <DefaultStylePanelContent styles={styles} />
+          <CustomColorsSection
+            activeColorId={sharedColorId}
+            show={colorStyle !== undefined}
+          />
         </DefaultStylePanel>
       )}
     </div>

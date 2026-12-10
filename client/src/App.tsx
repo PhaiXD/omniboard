@@ -32,6 +32,10 @@ import {
   loadChatState,
   saveChatState,
 } from './lib/chatStore'
+import {
+  initCustomColorSystem,
+  syncTldrawColorPalette,
+} from './lib/customColors'
 import type { DemoScenario } from './lib/demoScenarios'
 import { safeUUID, useDeviceType } from './lib/device'
 import {
@@ -77,6 +81,7 @@ import type {
 } from './types/protocol'
 
 const THEME_STORAGE_KEY = 'omniboard_theme_v1'
+initCustomColorSystem()
 const NON_CREATION_TOOLS = new Set([
   'select',
   'hand',
@@ -193,6 +198,7 @@ export default function App() {
     () => documents.find((d) => d.id === activeDocId) || documents[0],
     [activeDocId, documents]
   )
+  syncTldrawColorPalette(activeDoc.format === 'paper')
 
   // Independent Multi-Chat State (lazy-created on first message!)
   const [initialChat] = useState(() => loadChatState())
