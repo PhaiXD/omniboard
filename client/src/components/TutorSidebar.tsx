@@ -23,7 +23,7 @@ import type {
   ChatMessage,
   ChatSession,
 } from '../types/protocol'
-import { MathMarkdown } from './MathMarkdown'
+import { InlineMathText, MathMarkdown } from './MathMarkdown'
 
 interface TutorSidebarProps {
   chats: ChatSession[]
@@ -431,7 +431,7 @@ export function TutorSidebar({
                         msg.checkpoint.options.length >= 2 && (
                         <div className="mt-2.5 rounded-xl border border-indigo-100 bg-indigo-50/50 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/40">
                           <div className="text-xs font-semibold text-indigo-950 dark:text-indigo-200">
-                            {msg.checkpoint.question}
+                            <InlineMathText content={msg.checkpoint.question} />
                           </div>
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {msg.checkpoint.options.map((opt, idx) => {
@@ -456,7 +456,7 @@ export function TutorSidebar({
                                   {isSelected && opt.isCorrect && (
                                     <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                                   )}
-                                  {opt.label}
+                                  <InlineMathText content={opt.label} />
                                 </button>
                               )
                             })}
@@ -470,7 +470,7 @@ export function TutorSidebar({
                                   : 'text-amber-800 dark:text-amber-400'
                               }`}
                             >
-                              {chosenOption.feedback}
+                              <InlineMathText content={chosenOption.feedback} />
                             </p>
                           )}
                         </div>

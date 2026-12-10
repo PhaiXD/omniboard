@@ -1,5 +1,12 @@
 import katex from 'katex'
 import { Fragment } from 'react'
+import { formatProseMathSymbols } from '../lib/mathSymbols'
+
+function normalizeLatexDelimiters(text: string): string {
+  return text
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner: string) => `$$${inner}$$`)
+    .replace(/\\\(([^\n]+?)\\\)/g, (_m, inner: string) => `$${inner}$`)
+}
 
 function renderLatex(tex: string, displayMode: boolean): string {
   try {
@@ -46,13 +53,17 @@ function renderInlineSegments(text: string) {
         </code>
       )
     }
-    return <Fragment key={idx}>{part}</Fragment>
+    return <Fragment key={idx}>{formatProseMathSymbols(part)}</Fragment>
   })
 }
 
+export function InlineMathText({ content }: { content: string }) {
+  return <>{renderInlineSegments(normalizeLatexDelimiters(content))}</>
+}
+
 export function MathMarkdown({ content }: { content: string }) {
-  // Split display math blocks $$...$$ first
-  const blocks = content.split(/(\$\$[\s\S]+?\$\$)/g)
+  // Normalize \[...\] and \(...\) then split display math blocks $$...$$ first
+  const blocks = normalizeLatexDelimiters(content).split(/(\$\$[\s\S]+?\$\$)/g)
 
   return (
     <div className="space-y-1.5 text-sm leading-relaxed">

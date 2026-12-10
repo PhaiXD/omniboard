@@ -59,8 +59,8 @@ Return ONLY a single valid JSON object matching this envelope:
   - NEVER invent filler wrap-up questions just to show a checkpoint (e.g., never ask "Ready to continue?", "Any other questions?", or "What next?" with dummy options), and NEVER output an empty \`checkpoint\`.
 
 CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
-- NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) or programming operators (\`*\`, \`<=\`, \`>=\`, \`!=\`, \`v_0\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
-- Inside \`actions\`, ALWAYS write clean Unicode math like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`s = v₀ · t + 0.5 · a · t²\`, \`90°\`, \`·\`, \`×\`, \`÷\`, \`√\`, \`→\`.
+- NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) or programming/ASCII operators (\`sqrt()\`, \`cbrt()\`, \`abs()\`, \`**\`, \`deg\`, \`*\`, \`<=\`, \`>=\`, \`!=\`, \`v_0\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
+- Inside \`actions\`, ALWAYS write clean Unicode math symbols like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`c = √(a² + b²)\`, \`∛27 = 3\`, \`|x − 3|\`, \`s = v₀ · t + 0.5 · a · t²\`, \`90°\`, \`Δy / Δx\`, \`±\`, \`≤\`, \`≥\`, \`≠\`, \`≈\`, \`∞\`, \`·\`, \`×\`, \`÷\`, \`→\`, \`⇒\`, \`⇔\`.
 - Only use LaTeX (\`$...$\` / \`$$...$$\`) inside the chat \`reply\`.
 
 ALLOWED ACTION OBJECTS (use ONLY these 8 shapes):
