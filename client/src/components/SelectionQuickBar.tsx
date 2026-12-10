@@ -1,22 +1,26 @@
-import { BookOpen, CheckCircle2, Compass } from 'lucide-react'
+import { BookOpen, CheckCircle2, Compass, X } from 'lucide-react'
 
 interface SelectionQuickBarProps {
   selectedCount: number
+  hasRegionSelection: boolean
   isLoading: boolean
   onQuickAction: (prompt: string) => void
+  onClearRegion?: () => void
 }
 
 export function SelectionQuickBar({
   selectedCount,
+  hasRegionSelection,
   isLoading,
   onQuickAction,
+  onClearRegion,
 }: SelectionQuickBarProps) {
-  if (selectedCount <= 0) return null
+  if (selectedCount <= 0 && !hasRegionSelection) return null
 
   return (
     <div className="pointer-events-auto absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-200/90 bg-white/95 px-3 py-1.5 shadow-lg backdrop-blur-sm dark:border-indigo-800/80 dark:bg-slate-900/95">
       <span className="mr-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300">
-        {selectedCount} selected
+        {selectedCount > 0 ? `${selectedCount} selected` : 'Area selected'}
       </span>
 
       <button
@@ -60,6 +64,17 @@ export function SelectionQuickBar({
         <CheckCircle2 className="h-3.5 w-3.5" />
         Check my work
       </button>
+
+      {hasRegionSelection && selectedCount === 0 && onClearRegion && (
+        <button
+          type="button"
+          onClick={onClearRegion}
+          className="ml-0.5 rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          title="Clear area selection"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
     </div>
   )
 }

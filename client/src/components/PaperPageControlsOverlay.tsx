@@ -1,13 +1,34 @@
-import { ChevronDown, ChevronUp, FilePlus2, Plus, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  FilePlus2,
+  Loader2,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
+import { useRef } from 'react'
 import { useEditor, useValue } from 'tldraw'
 import { PAPER_PAGE_H, PAPER_PAGE_W, getPaperFrames } from '../lib/paperMode'
 
+export interface SelectedRegionBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface PaperPageControlsOverlayProps {
   enabled: boolean
+  selectedRegion: SelectedRegionBox | null
+  importingLabel?: string | null
   onInsertPageAfter: (pageNumber: number) => void
   onDeletePage: (pageNumber: number) => void
   onMovePage: (pageNumber: number, direction: 'up' | 'down') => void
   onAddPageAtEnd: () => void
+  onImportFileAtEnd: (file: File) => void
+  onClearRegion: () => void
 }
 
 interface ProjectedPageBar {
@@ -19,55 +40,84 @@ interface ProjectedPageBar {
   width: number
 }
 
+interface ProjectedOverlayState {
+  pages: ProjectedPageBar[]
+  regionRect: { left: number; top: number; width: number; height: number } | null
+}
+
 export function PaperPageControlsOverlay({
   enabled,
+  selectedRegion,
+  importingLabel,
   onInsertPageAfter,
   onDeletePage,
   onMovePage,
   onAddPageAtEnd,
+  onImportFileAtEnd,
+  onClearRegion,
 }: PaperPageControlsOverlayProps) {
   const editor = useEditor()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const pages = useValue<ProjectedPageBar[]>(
-    'omniboard-paper-page-bars',
+  const { pages, regionRect } = useValue<ProjectedOverlayState>(
+    'omniboard-paper-and-region-overlay',
     () => {
-      if (!enabled) return []
-      // Touch camera + viewport screen bounds so position stays reactive on pan/zoom/resize
       editor.getCamera()
       editor.getViewportScreenBounds()
 
-      const frames = getPaperFrames(editor)
-      return frames.map((frame, idx) => {
-        const pageNumber =
-          typeof frame.meta?.pageNumber === 'number'
-            ? frame.meta.pageNumber
-            : idx + 1
-        const w = frame.props.w || PAPER_PAGE_W
-        const h = frame.props.h || PAPER_PAGE_H
-        const topLeft = editor.pageToViewport({ x: frame.x, y: frame.y })
-        const bottomRight = editor.pageToViewport({
-          x: frame.x + w,
-          y: frame.y + h,
+      const projectedPages: ProjectedPageBar[] = enabled
+        ? getPaperFrames(editor).map((frame, idx) => {
+            const pageNumber =
+              typeof frame.meta?.pageNumber === 'number'
+                ? frame.meta.pageNumber
+                : idx + 1
+            const w = frame.props.w || PAPER_PAGE_W
+            const h = frame.props.h || PAPER_PAGE_H
+            const topLeft = editor.pageToViewport({ x: frame.x, y: frame.y })
+            const bottomRight = editor.pageToViewport({
+              x: frame.x + w,
+              y: frame.y + h,
+            })
+            return {
+              id: frame.id,
+              pageNumber,
+              left: topLeft.x,
+              top: topLeft.y,
+              bottom: bottomRight.y,
+              width: Math.max(120, bottomRight.x - topLeft.x),
+            }
+          })
+        : []
+
+      let projectedRegion: ProjectedOverlayState['regionRect'] = null
+      if (selectedRegion) {
+        const tl = editor.pageToViewport({
+          x: selectedRegion.x,
+          y: selectedRegion.y,
         })
-        return {
-          id: frame.id,
-          pageNumber,
-          left: topLeft.x,
-          top: topLeft.y,
-          bottom: bottomRight.y,
-          width: Math.max(120, bottomRight.x - topLeft.x),
+        const br = editor.pageToViewport({
+          x: selectedRegion.x + selectedRegion.w,
+          y: selectedRegion.y + selectedRegion.h,
+        })
+        projectedRegion = {
+          left: Math.min(tl.x, br.x),
+          top: Math.min(tl.y, br.y),
+          width: Math.max(8, Math.abs(br.x - tl.x)),
+          height: Math.max(8, Math.abs(br.y - tl.y)),
         }
-      })
+      }
+
+      return { pages: projectedPages, regionRect: projectedRegion }
     },
-    [editor, enabled]
+    [editor, enabled, selectedRegion]
   )
 
-  if (!enabled || pages.length === 0) return null
+  if ((!enabled || pages.length === 0) && !regionRect) return null
 
   const totalPages = pages.length
   const lastPage = pages[pages.length - 1]
-  const addButtonWidth = Math.min(794, Math.max(180, lastPage.width))
-  const addButtonLeft = lastPage.left + (lastPage.width - addButtonWidth) / 2
+  const barWidth = lastPage ? Math.min(794, Math.max(240, lastPage.width)) : 0
+  const barLeft = lastPage ? lastPage.left + (lastPage.width - barWidth) / 2 : 0
 
   return (
     <div
@@ -75,91 +125,152 @@ export function PaperPageControlsOverlay({
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={{ zIndex: 120 }}
     >
-      {pages.map((page) => (
+      {/* Selected Area Highlight (for marquee drag over PDFs or blank areas) */}
+      {regionRect && (
         <div
-          key={page.id}
           data-paper-ui="true"
           style={{
-            left: `${page.left}px`,
-            top: `${page.top - 30}px`,
-            width: `${page.width}px`,
+            left: `${regionRect.left}px`,
+            top: `${regionRect.top}px`,
+            width: `${regionRect.width}px`,
+            height: `${regionRect.height}px`,
           }}
-          className="pointer-events-auto absolute flex h-7 items-center justify-between gap-2 px-0.5 select-none"
-          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-none absolute rounded-lg border-2 border-dashed border-indigo-500 bg-indigo-500/10 shadow-xs"
         >
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-2xs ring-1 ring-slate-200/80 backdrop-blur-xs dark:bg-slate-900/85 dark:text-slate-300 dark:ring-slate-700/80">
-            Page {page.pageNumber}
-          </span>
+          <button
+            type="button"
+            data-paper-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onClearRegion}
+            className="pointer-events-auto absolute -top-2.5 -right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm transition hover:bg-indigo-700"
+            title="Clear selected area"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
-          <div className="flex items-center gap-1">
-            {totalPages > 1 && (
-              <>
-                <button
-                  type="button"
-                  data-paper-ui="true"
-                  disabled={page.pageNumber === 1}
-                  onClick={() => onMovePage(page.pageNumber, 'up')}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
-                  title="Move page up"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-paper-ui="true"
-                  disabled={page.pageNumber === totalPages}
-                  onClick={() => onMovePage(page.pageNumber, 'down')}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
-                  title="Move page down"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </>
-            )}
+      {enabled &&
+        pages.map((page) => (
+          <div
+            key={page.id}
+            data-paper-ui="true"
+            style={{
+              left: `${page.left}px`,
+              top: `${page.top - 30}px`,
+              width: `${page.width}px`,
+            }}
+            className="pointer-events-auto absolute flex h-7 items-center justify-between gap-2 px-0.5 select-none"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-2xs ring-1 ring-slate-200/80 backdrop-blur-xs dark:bg-slate-900/85 dark:text-slate-300 dark:ring-slate-700/80">
+              Page {page.pageNumber}
+            </span>
 
-            <button
-              type="button"
-              data-paper-ui="true"
-              onClick={() => onInsertPageAfter(page.pageNumber)}
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-white/90 px-2 text-[11px] font-medium text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
-              title={`Add new page after Page ${page.pageNumber}`}
-            >
-              <Plus className="h-3 w-3" />
-              <span className="hidden sm:inline">Add</span>
-            </button>
+            <div className="flex items-center gap-1">
+              {totalPages > 1 && (
+                <>
+                  <button
+                    type="button"
+                    data-paper-ui="true"
+                    disabled={page.pageNumber === 1}
+                    onClick={() => onMovePage(page.pageNumber, 'up')}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                    title="Move page up"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-paper-ui="true"
+                    disabled={page.pageNumber === totalPages}
+                    onClick={() => onMovePage(page.pageNumber, 'down')}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                    title="Move page down"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
 
-            {totalPages > 1 && (
               <button
                 type="button"
                 data-paper-ui="true"
-                onClick={() => onDeletePage(page.pageNumber)}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-500 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200 dark:bg-slate-900/90 dark:text-slate-400 dark:ring-slate-700 dark:hover:bg-rose-950/70 dark:hover:text-rose-400 dark:hover:ring-rose-800"
-                title={`Delete Page ${page.pageNumber}`}
+                onClick={() => onInsertPageAfter(page.pageNumber)}
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-white/90 px-2 text-[11px] font-medium text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                title={`Add new page after Page ${page.pageNumber}`}
               >
-                <Trash2 className="h-3 w-3" />
+                <Plus className="h-3 w-3" />
+                <span className="hidden sm:inline">Add</span>
               </button>
-            )}
-          </div>
-        </div>
-      ))}
 
-      {/* Canva-style bottom "+ Add page" bar centered below the last page */}
-      <button
-        type="button"
-        data-paper-ui="true"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={onAddPageAtEnd}
-        style={{
-          left: `${addButtonLeft}px`,
-          top: `${lastPage.bottom + 18}px`,
-          width: `${addButtonWidth}px`,
-        }}
-        className="pointer-events-auto absolute flex h-9 items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/95 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-xs transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
-        title="Add a new paper page below"
-      >
-        <FilePlus2 className="h-3.5 w-3.5" />
-        <span>+ Add page</span>
-      </button>
+              {totalPages > 1 && (
+                <button
+                  type="button"
+                  data-paper-ui="true"
+                  onClick={() => onDeletePage(page.pageNumber)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-500 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200 dark:bg-slate-900/90 dark:text-slate-400 dark:ring-slate-700 dark:hover:bg-rose-950/70 dark:hover:text-rose-400 dark:hover:ring-rose-800"
+                  title={`Delete Page ${page.pageNumber}`}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+
+      {/* Canva-style bottom "+ Add page" + "Import file" bar centered below the last page */}
+      {enabled && lastPage && (
+        <div
+          data-paper-ui="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: `${barLeft}px`,
+            top: `${lastPage.bottom + 18}px`,
+            width: `${barWidth}px`,
+          }}
+          className="pointer-events-auto absolute flex items-center gap-2 select-none"
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,image/*,.txt,.md"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) onImportFileAtEnd(file)
+            }}
+          />
+
+          <button
+            type="button"
+            data-paper-ui="true"
+            onClick={onAddPageAtEnd}
+            className="flex h-9 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/95 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-xs transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
+            title="Add a new paper page below"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            <span>+ Add page</span>
+          </button>
+
+          <button
+            type="button"
+            data-paper-ui="true"
+            disabled={Boolean(importingLabel)}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300/90 bg-white/95 px-4 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-xs transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
+            title="Import a PDF, image, or text file as new paper pages"
+          >
+            {importingLabel ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+            <span>{importingLabel || 'Import file'}</span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }

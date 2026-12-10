@@ -22,33 +22,38 @@ export function deriveChatTitle(text: string): string {
 
 export function loadChatState(): {
   chats: ChatSession[]
-  activeChatId: string
+  activeChatId: string | null
 } {
   try {
     const raw = localStorage.getItem(CHATS_KEY)
     const parsed = raw ? (JSON.parse(raw) as ChatSession[]) : null
-    const chats =
-      Array.isArray(parsed) && parsed.length > 0
-        ? parsed
-        : [createChatSession('Tutor Chat 1')]
+    const chats = Array.isArray(parsed)
+      ? parsed.filter((c) => c && Array.isArray(c.messages) && c.messages.length > 0)
+      : []
 
     const savedActive = localStorage.getItem(ACTIVE_CHAT_KEY)
     const activeChatId =
       savedActive && chats.some((c) => c.id === savedActive)
         ? savedActive
-        : chats[0].id
+        : (chats[0]?.id ?? null)
 
     return { chats, activeChatId }
   } catch {
-    const starter = createChatSession('Tutor Chat 1')
-    return { chats: [starter], activeChatId: starter.id }
+    return { chats: [], activeChatId: null }
   }
 }
 
-export function saveChatState(chats: ChatSession[], activeChatId: string): void {
+export function saveChatState(
+  chats: ChatSession[],
+  activeChatId: string | null
+): void {
   try {
     localStorage.setItem(CHATS_KEY, JSON.stringify(chats.slice(0, 30)))
-    localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId)
+    if (activeChatId) {
+      localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId)
+    } else {
+      localStorage.removeItem(ACTIVE_CHAT_KEY)
+    }
   } catch {
     // ignore storage quota errors
   }

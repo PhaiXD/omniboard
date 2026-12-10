@@ -7,7 +7,7 @@ import {
   type TLDrawShapeSegment,
   type TLShapeId,
 } from 'tldraw'
-import type { DrawAction, TldrawColor } from '../types/protocol'
+import type { DrawAction, PaperStyle, TldrawColor } from '../types/protocol'
 import {
   animateCurveDraw,
   animateHighlightSweep,
@@ -20,12 +20,23 @@ import { compileMathExpr } from './mathEval'
 import {
   PAPER_PAGE_GAP,
   PAPER_PAGE_H,
-  ensurePaperPages,
+  PAPER_PAGE_W,
+  findContainingPaperFrame,
+  getActiveViewportPaperFrame,
   getPaperFrames,
+  insertPaperPageAfter,
   reparentShapesIntoPaperPages,
 } from './paperMode'
 
 const AI_META_TAG = 'omniboard-ai'
+const PAPER_MARGIN_X = 28
+const PAPER_MAX_W = PAPER_PAGE_W - PAPER_MARGIN_X * 2
+
+export interface DrawContextOptions {
+  anchorBounds?: { x: number; y: number; w: number; h: number } | null
+  paperStyle?: PaperStyle
+  onEnsurePaperPages?: (minPages: number) => void
+}
 
 const SUPERSCRIPTS: Record<string, string> = {
   '0': '⁰',
@@ -288,28 +299,276 @@ function rectEdgePoint(
   }
 }
 
+type RectBox = { x: number; y: number; w: number; h: number }
+
+function boxesOverlap(a: RectBox, b: RectBox, pad = 12): boolean {
+  return (
+    a.x < b.x + b.w + pad &&
+    a.x + a.w + pad > b.x &&
+    a.y < b.y + b.h + pad &&
+    a.y + a.h + pad > b.y
+  )
+}
+
+function getFrameObstacles(editor: Editor, frameId: TLShapeId): RectBox[] {
+  const obstacles: RectBox[] = []
+  for (const cid of editor.getSortedChildIdsForParent(frameId)) {
+    const s = editor.getShape(cid)
+    if (!s || s.meta?.isPaperTemplate || s.meta?.isImportedPage) continue
+    const b = editor.getShapePageBounds(cid)
+    if (b) {
+      obstacles.push({ x: b.x, y: b.y, w: b.w, h: b.h })
+    }
+  }
+  return obstacles
+}
+
+function frameHasImportedBackground(editor: Editor, frameId: TLShapeId): boolean {
+  for (const cid of editor.getSortedChildIdsForParent(frameId)) {
+    const s = editor.getShape(cid)
+    if (s?.meta?.isImportedPage) return true
+  }
+  return false
+}
+
+function estimateActionDimensions(
+  action: DrawAction,
+  isPaperMode: boolean
+): { w: number; h: number } {
+  const capW = (w: number) => (isPaperMode ? Math.min(w, PAPER_MAX_W) : w)
+  switch (action.type) {
+    case 'step_card': {
+      const w = capW(460)
+      const count = Math.max(1, action.steps?.length || 1)
+      return { w, h: Math.min(820, 74 + count * 105) }
+    }
+    case 'equation_steps': {
+      const count = Math.max(1, action.lines?.length || 2)
+      return { w: capW(640), h: Math.min(760, 96 + count * 64) }
+    }
+    case 'flowchart': {
+      const count = Math.max(2, action.nodes?.length || 3)
+      const isLR = action.direction === 'LR'
+      return {
+        w: capW(isLR ? 640 : 480),
+        h: Math.min(760, isLR ? 320 : 120 + count * 140),
+      }
+    }
+    case 'geometry_diagram':
+      return { w: capW(action.preset === 'right_triangle' ? 620 : 540), h: 400 }
+    case 'plot_graph':
+      return { w: capW(580), h: 440 }
+    case 'callout_note':
+      return { w: capW(220), h: 220 }
+    default:
+      return { w: capW(420), h: 260 }
+  }
+}
+
+function findNonOverlappingSlotInFrame(
+  frame: { x: number; y: number; props: { w: number; h: number } },
+  obstacles: RectBox[],
+  estW: number,
+  estH: number,
+  preferredAnchor?: RectBox | null
+): { x: number; y: number } | null {
+  const safeW = Math.min(estW, frame.props.w - PAPER_MARGIN_X * 2)
+  const minX = frame.x + PAPER_MARGIN_X
+  const maxX = Math.max(minX, frame.x + frame.props.w - PAPER_MARGIN_X - safeW)
+  const clampX = (x: number) => Math.min(maxX, Math.max(minX, x))
+
+  const minY = frame.y + 40
+  const maxY = frame.y + frame.props.h - 28 - Math.min(estH, frame.props.h - 90)
+  if (maxY < minY) return null
+
+  const fits = (cand: RectBox) => {
+    if (
+      cand.x < minX - 2 ||
+      cand.x + cand.w > frame.x + frame.props.w - PAPER_MARGIN_X + 2 ||
+      cand.y < minY - 2 ||
+      cand.y + cand.h > frame.y + frame.props.h - 20
+    ) {
+      return false
+    }
+    return !obstacles.some((ob) => boxesOverlap(cand, ob, 14))
+  }
+
+  // 1. Check spots right around the student's question/selection first
+  if (preferredAnchor) {
+    const aroundCandidates: Array<{ x: number; y: number }> = [
+      // Directly below the question
+      { x: clampX(preferredAnchor.x), y: preferredAnchor.y + preferredAnchor.h + 20 },
+      { x: minX, y: preferredAnchor.y + preferredAnchor.h + 20 },
+      // To the right of the question
+      { x: preferredAnchor.x + preferredAnchor.w + 22, y: Math.max(minY, preferredAnchor.y) },
+      // Directly above the question
+      { x: clampX(preferredAnchor.x), y: preferredAnchor.y - estH - 20 },
+      // To the left of the question
+      { x: preferredAnchor.x - safeW - 22, y: Math.max(minY, preferredAnchor.y) },
+    ]
+    for (const c of aroundCandidates) {
+      if (fits({ x: c.x, y: c.y, w: safeW, h: estH })) {
+        return c
+      }
+    }
+  }
+
+  // 2. Scan downward from anchor (or top of page) in clean increments
+  const startScanY = preferredAnchor
+    ? Math.max(minY, Math.min(maxY, preferredAnchor.y + preferredAnchor.h + 20))
+    : minY
+  const xCandidates = Array.from(
+    new Set([
+      preferredAnchor ? clampX(preferredAnchor.x) : minX,
+      minX,
+      Math.max(minX, Math.round((minX + maxX) / 2)),
+    ])
+  )
+
+  for (let y = startScanY; y <= maxY; y += 28) {
+    for (const x of xCandidates) {
+      if (fits({ x, y, w: safeW, h: estH })) {
+        return { x, y }
+      }
+    }
+  }
+
+  // Also scan above if we started mid-page
+  for (let y = minY; y < startScanY; y += 28) {
+    for (const x of xCandidates) {
+      if (fits({ x, y, w: safeW, h: estH })) {
+        return { x, y }
+      }
+    }
+  }
+
+  return null
+}
+
+function findSmartPaperAnchor(
+  editor: Editor,
+  preferredAnchor: RectBox | null,
+  estW: number,
+  estH: number,
+  extraObstacles: RectBox[],
+  paperStyle: PaperStyle,
+  onEnsurePaperPages?: (minPages: number) => void
+): { x: number; y: number } {
+  const frames = getPaperFrames(editor)
+  if (frames.length === 0) {
+    return { x: PAPER_MARGIN_X, y: 64 }
+  }
+
+  const targetFrame =
+    (preferredAnchor
+      ? findContainingPaperFrame(editor, {
+          x: preferredAnchor.x + preferredAnchor.w / 2,
+          y: preferredAnchor.y + preferredAnchor.h / 2,
+        })
+      : null) ||
+    getActiveViewportPaperFrame(editor) ||
+    frames[0]
+
+  const baseObstacles = [
+    ...getFrameObstacles(editor, targetFrame.id),
+    ...extraObstacles,
+    ...(preferredAnchor ? [preferredAnchor] : []),
+  ]
+
+  const slot = findNonOverlappingSlotInFrame(
+    targetFrame,
+    baseObstacles,
+    estW,
+    estH,
+    preferredAnchor
+  )
+  if (slot) return slot
+
+  const targetIdx = frames.findIndex((f) => f.id === targetFrame.id)
+  const targetPageNum =
+    typeof targetFrame.meta?.pageNumber === 'number'
+      ? targetFrame.meta.pageNumber
+      : Math.max(1, targetIdx + 1)
+
+  // Check immediate next page ONLY if it's an editable scratch page (not an imported worksheet page)
+  const nextFrame = targetIdx >= 0 ? frames[targetIdx + 1] : undefined
+  if (nextFrame && !frameHasImportedBackground(editor, nextFrame.id)) {
+    const nextObstacles = [
+      ...getFrameObstacles(editor, nextFrame.id),
+      ...extraObstacles,
+    ]
+    const nextSlot = findNonOverlappingSlotInFrame(
+      nextFrame,
+      nextObstacles,
+      estW,
+      estH,
+      null
+    )
+    if (nextSlot) return nextSlot
+  }
+
+  // Insert a fresh continuation page right AFTER targetFrame (e.g. Page 4 right below Page 3)
+  const newTotal = insertPaperPageAfter(editor, targetPageNum, paperStyle)
+  onEnsurePaperPages?.(newTotal)
+  const updatedFrames = getPaperFrames(editor)
+  const insertedFrame = updatedFrames[Math.min(targetIdx + 1, updatedFrames.length - 1)]
+  if (insertedFrame) {
+    return {
+      x: insertedFrame.x + PAPER_MARGIN_X,
+      y: insertedFrame.y + 44,
+    }
+  }
+  return {
+    x: PAPER_MARGIN_X,
+    y: targetFrame.y + PAPER_PAGE_H + PAPER_PAGE_GAP + 44,
+  }
+}
+
+function clampActionShapesToPaperWidth(
+  editor: Editor,
+  actionIds: TLShapeId[]
+): void {
+  if (actionIds.length === 0 || getPaperFrames(editor).length === 0) return
+  const b = computeCombinedBounds(editor, actionIds)
+  if (!b) return
+
+  const minLeft = PAPER_MARGIN_X - 6
+  const maxRight = PAPER_PAGE_W - PAPER_MARGIN_X + 6
+  let dx = 0
+  if (b.x + b.w > maxRight) {
+    dx = maxRight - (b.x + b.w)
+  }
+  if (b.x + dx < minLeft) {
+    dx = minLeft - b.x
+  }
+  if (Math.abs(dx) < 2) return
+
+  const updates: Array<Parameters<Editor['updateShapes']>[0][number]> = []
+  for (const id of actionIds) {
+    const s = editor.getShape(id)
+    if (!s) continue
+    updates.push({
+      id: s.id,
+      type: s.type,
+      x: s.x + dx,
+    })
+  }
+  if (updates.length > 0) {
+    editor.updateShapes(updates)
+  }
+}
+
 function getTurnAnchor(editor: Editor): { x: number; y: number } {
   const allIds = [...editor.getCurrentPageShapeIds()]
   const contentIds = allIds.filter((id) => {
     const s = editor.getShape(id)
-    return s && !s.meta?.isPaperTemplate
+    return s && !s.meta?.isPaperTemplate && !s.meta?.isImportedPage
   })
-  const paperFrames = getPaperFrames(editor)
-  const hasPaper =
-    paperFrames.length > 0 ||
-    allIds.some((id) => Boolean(editor.getShape(id)?.meta?.isPaperTemplate))
   const contentBounds = computeCombinedBounds(editor, contentIds)
 
   if (!contentBounds) {
-    if (hasPaper) {
-      return { x: 56, y: 76 }
-    }
     const vp = editor.getViewportPageBounds()
     return { x: vp.x + 80, y: vp.y + 80 }
-  }
-  if (hasPaper) {
-    // In Paper mode, stack AI drawings cleanly down the page instead of going off-page right
-    return { x: 56, y: contentBounds.y + contentBounds.h + 56 }
   }
   if (contentBounds.w > 2200) {
     return { x: contentBounds.x, y: contentBounds.y + contentBounds.h + 100 }
@@ -317,32 +576,7 @@ function getTurnAnchor(editor: Editor): { x: number; y: number } {
   return { x: contentBounds.x + contentBounds.w + 100, y: contentBounds.y }
 }
 
-function advanceCursorInsidePaperIfNeeded(
-  editor: Editor,
-  cursor: { x: number; y: number },
-  onEnsurePaperPages?: (minPages: number) => void
-): { x: number; y: number } {
-  const frames = getPaperFrames(editor)
-  if (frames.length === 0) return cursor
-
-  const lastFrame = frames[frames.length - 1]
-  const pageBottom = lastFrame.y + lastFrame.props.h
-  if (cursor.y > pageBottom - 220) {
-    const nextPage = frames.length + 1
-    ensurePaperPages(editor, nextPage, 'ruled', false)
-    onEnsurePaperPages?.(nextPage)
-    return {
-      x: 56,
-      y: (nextPage - 1) * (PAPER_PAGE_H + PAPER_PAGE_GAP) + 64,
-    }
-  }
-  return {
-    x: Math.max(36, Math.min(cursor.x, 120)),
-    y: cursor.y,
-  }
-}
-
-function computeCombinedBounds(
+export function computeCombinedBounds(
   editor: Editor,
   ids: TLShapeId[]
 ): { x: number; y: number; w: number; h: number } | null {
@@ -431,25 +665,60 @@ export async function executeDrawActions(
   editor: Editor,
   actions: DrawAction[],
   turnId: string,
-  onEnsurePaperPages?: (minPages: number) => void
+  optionsOrCallback?: DrawContextOptions | ((minPages: number) => void)
 ): Promise<{ createdIds: TLShapeId[]; drawnActionsCount: number }> {
+  const opts: DrawContextOptions =
+    typeof optionsOrCallback === 'function'
+      ? { onEnsurePaperPages: optionsOrCallback }
+      : optionsOrCallback || {}
+
   const createdIds: TLShapeId[] = []
   let drawnActionsCount = 0
   const meta = { createdBy: AI_META_TAG, turnId }
+  const isPaperMode = getPaperFrames(editor).length > 0
+  const paperStyle: PaperStyle = opts.paperStyle || 'ruled'
 
-  let blockCursor = advanceCursorInsidePaperIfNeeded(
-    editor,
-    getTurnAnchor(editor),
-    onEnsurePaperPages
-  )
+  let blockCursor = isPaperMode
+    ? { x: PAPER_MARGIN_X, y: 64 }
+    : getTurnAnchor(editor)
+  let currentAnchorHint: RectBox | null = opts.anchorBounds ?? null
+  const turnObstacles: RectBox[] = []
 
   for (const action of actions) {
-    blockCursor = advanceCursorInsidePaperIfNeeded(
-      editor,
-      blockCursor,
-      onEnsurePaperPages
-    )
-    const beforeCount = createdIds.length
+    const beforeIdx = createdIds.length
+    const isTargetedOverlay =
+      (action.type === 'highlight_shape' || action.type === 'annotate_shape') &&
+      Boolean(action.targetShapeId)
+
+    if (isPaperMode && !isTargetedOverlay) {
+      const est = estimateActionDimensions(action, true)
+      blockCursor = findSmartPaperAnchor(
+        editor,
+        currentAnchorHint,
+        est.w,
+        est.h,
+        turnObstacles,
+        paperStyle,
+        opts.onEnsurePaperPages
+      )
+    }
+
+    const finalizePaperAction = () => {
+      const actionIds = createdIds.slice(beforeIdx)
+      if (actionIds.length > 0) {
+        drawnActionsCount++
+        if (isPaperMode) {
+          clampActionShapesToPaperWidth(editor, actionIds)
+          const actual = computeCombinedBounds(editor, actionIds)
+          if (actual) {
+            turnObstacles.push(actual)
+            currentAnchorHint = actual
+            blockCursor = { x: actual.x, y: actual.y + actual.h + 24 }
+          }
+        }
+      }
+    }
+
     try {
       if (action.type === 'highlight_shape' && action.targetShapeId) {
         const targetBounds = editor.getShapePageBounds(
@@ -510,7 +779,10 @@ export async function executeDrawActions(
           await animateSlideFade(editor, labelId, 'text', labelY, 180, 12)
         }
 
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        if (createdIds.length > beforeIdx) {
+          clampActionShapesToPaperWidth(editor, createdIds.slice(beforeIdx))
+          drawnActionsCount++
+        }
         continue
       }
 
@@ -626,7 +898,10 @@ export async function executeDrawActions(
         createdIds.push(arrowId)
         await animateStrokeDraw(editor, arrowId, dx, dy, 210)
 
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        if (createdIds.length > beforeIdx) {
+          clampActionShapesToPaperWidth(editor, createdIds.slice(beforeIdx))
+          drawnActionsCount++
+        }
         continue
       }
 
@@ -741,7 +1016,7 @@ export async function executeDrawActions(
         }
 
         blockCursor = { x: originX, y: currentY + 48 }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
         continue
       }
 
@@ -759,10 +1034,11 @@ export async function executeDrawActions(
         const nodeDims = new Map<string, { w: number; h: number }>()
         for (const node of action.nodes) {
           const cleanLabel = cleanCanvasMath(node.label)
-          const w = Math.min(280, Math.max(190, cleanLabel.length * 10 + 52))
+          const maxNodeW = isPaperMode ? 220 : 280
+          const w = Math.min(maxNodeW, Math.max(175, cleanLabel.length * 10 + 48))
           const h = estimateTextHeight(
             cleanLabel,
-            Math.max(14, Math.floor((w - 36) / 10.5)),
+            Math.max(13, Math.floor((w - 36) / 10.5)),
             74,
             28,
             34
@@ -901,7 +1177,7 @@ export async function executeDrawActions(
         }
 
         blockCursor = { x: originX, y: maxBottomY + 64 }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
         continue
       }
 
@@ -922,14 +1198,29 @@ export async function executeDrawActions(
 
         const maxLhsLen = Math.max(4, ...cleanedLines.map((l) => l.lhs.length))
         const maxRhsLen = Math.max(4, ...cleanedLines.map((l) => l.rhs.length))
-        const lhsW = Math.max(120, Math.min(320, maxLhsLen * 14 + 32))
+        let lhsW = Math.max(120, Math.min(320, maxLhsLen * 14 + 32))
         const opW = 40
-        const rhsW = Math.max(120, Math.min(320, maxRhsLen * 14 + 32))
+        let rhsW = Math.max(120, Math.min(320, maxRhsLen * 14 + 32))
         const hasNotes = cleanedLines.some((l) => Boolean(l.note))
-        const noteW = hasNotes ? 265 : 0
+        let noteW = hasNotes ? 265 : 0
         const noteGap = hasNotes ? 24 : 0
         const padX = 28
         const padY = 22
+
+        if (isPaperMode) {
+          const fixedW = padX * 2 + opW + noteGap
+          const maxFlexW = Math.max(280, PAPER_MAX_W - fixedW)
+          const totalFlexW = lhsW + rhsW + noteW
+          if (totalFlexW > maxFlexW) {
+            const scale = maxFlexW / totalFlexW
+            lhsW = Math.max(96, Math.floor(lhsW * scale))
+            rhsW = Math.max(96, Math.floor(rhsW * scale))
+            if (hasNotes) {
+              noteW = Math.max(130, maxFlexW - lhsW - rhsW)
+            }
+          }
+        }
+
         const cleanTitle = cleanCanvasMath(
           action.title?.trim() || 'Step-by-Step Solution'
         )
@@ -1170,7 +1461,7 @@ export async function executeDrawActions(
         }
 
         blockCursor = { x: originX, y: originY + finalCardH + 56 }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
         continue
       }
 
@@ -1420,7 +1711,7 @@ export async function executeDrawActions(
           })
 
           blockCursor = { x: originX, y: originY + cardH + 56 }
-          if (createdIds.length > beforeCount) drawnActionsCount++
+          finalizePaperAction()
           continue
         }
 
@@ -1520,7 +1811,7 @@ export async function executeDrawActions(
           }
 
           blockCursor = { x: originX, y: originY + cardH + 56 }
-          if (createdIds.length > beforeCount) drawnActionsCount++
+          finalizePaperAction()
           continue
         }
 
@@ -1601,7 +1892,7 @@ export async function executeDrawActions(
           }
 
           blockCursor = { x: originX, y: originY + cardH + 56 }
-          if (createdIds.length > beforeCount) drawnActionsCount++
+          finalizePaperAction()
           continue
         }
 
@@ -1645,12 +1936,12 @@ export async function executeDrawActions(
         }
 
         blockCursor = { x: originX, y: originY + cardH + 56 }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
         continue
       }
 
       if (action.type === 'plot_graph') {
-        const cardW = 580
+        const cardW = isPaperMode ? Math.min(580, PAPER_MAX_W) : 580
         const cardH = 440
         const originX = blockCursor.x
         const originY = blockCursor.y
@@ -1976,7 +2267,7 @@ export async function executeDrawActions(
         }
 
         blockCursor = { x: originX, y: originY + cardH + 56 }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
         continue
       }
 
@@ -2012,7 +2303,7 @@ export async function executeDrawActions(
           x: blockCursor.x,
           y: getActualBottom(editor, noteId, targetY + 220) + 48,
         }
-        if (createdIds.length > beforeCount) drawnActionsCount++
+        finalizePaperAction()
       }
     } catch (err) {
       console.warn('[OmniBoard] Failed to draw action:', action.type, err)

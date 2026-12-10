@@ -1,4 +1,5 @@
 import {
+  Check,
   CheckCircle2,
   Compass,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   MapPin,
   MessageSquare,
   PanelLeft,
+  Pencil,
   Plus,
   Send,
   Sparkles,
@@ -25,9 +27,10 @@ import { MathMarkdown } from './MathMarkdown'
 
 interface TutorSidebarProps {
   chats: ChatSession[]
-  activeChat: ChatSession
+  activeChat: ChatSession | null
   onSelectChat: (chatId: string) => void
   onNewChat: () => void
+  onRenameChat: (chatId: string, title: string) => void
   onDeleteChat: (chatId: string) => void
   capturePref: CapturePreference
   onCapturePrefChange: (pref: CapturePreference) => void
@@ -60,6 +63,7 @@ export function TutorSidebar({
   activeChat,
   onSelectChat,
   onNewChat,
+  onRenameChat,
   onDeleteChat,
   capturePref,
   onCapturePrefChange,
@@ -75,11 +79,13 @@ export function TutorSidebar({
   const [input, setInput] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [isWidePanel, setIsWidePanel] = useState(false)
+  const [renamingChatId, setRenamingChatId] = useState<string | null>(null)
+  const [renameChatText, setRenameChatText] = useState('')
   const asideRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const messages: ChatMessage[] = activeChat.messages
+  const messages: ChatMessage[] = activeChat?.messages ?? []
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -105,6 +111,14 @@ export function TutorSidebar({
     onSend(trimmed)
   }
 
+  const commitRenameChat = (chatId: string) => {
+    const trimmed = renameChatText.trim()
+    setRenamingChatId(null)
+    if (trimmed) {
+      onRenameChat(chatId, trimmed)
+    }
+  }
+
   const chatListContent = (
     <div className="flex h-full w-52 flex-col bg-slate-50 dark:bg-slate-900/95">
       <div className="border-b border-slate-200 p-2.5 dark:border-slate-800">
@@ -126,56 +140,108 @@ export function TutorSidebar({
       </div>
 
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-        {chats.map((c) => {
-          const isCurrent = c.id === activeChat.id
-          return (
-            <div
-              key={c.id}
-              className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-xs transition ${
-                isCurrent
-                  ? 'bg-indigo-50 font-semibold text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:ring-indigo-700/60'
-                  : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectChat(c.id)
-                  if (!isWidePanel) setHistoryOpen(false)
-                }}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        {chats.length === 0 ? (
+          <div className="px-2 py-6 text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
+            Ask a question below to start your first chat.
+          </div>
+        ) : (
+          chats.map((c) => {
+            const isCurrent = c.id === activeChat?.id
+            const isRenaming = renamingChatId === c.id
+            return (
+              <div
+                key={c.id}
+                className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-xs transition ${
+                  isCurrent
+                    ? 'bg-indigo-50 font-semibold text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:ring-indigo-700/60'
+                    : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
               >
-                <MessageSquare
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    isCurrent
-                      ? 'text-indigo-600 dark:text-indigo-400'
-                      : 'text-slate-400 dark:text-slate-500'
-                  }`}
-                />
-                <span className="truncate">{c.title}</span>
-              </button>
+                {isRenaming ? (
+                  <div className="flex flex-1 items-center gap-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameChatText}
+                      onChange={(e) => setRenameChatText(e.target.value)}
+                      onBlur={() => setRenamingChatId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          commitRenameChat(c.id)
+                        }
+                        if (e.key === 'Escape') {
+                          setRenamingChatId(null)
+                        }
+                      }}
+                      className="w-full rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-xs font-normal text-slate-900 focus:outline-none dark:border-indigo-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => commitRenameChat(c.id)}
+                      className="rounded bg-indigo-600 p-0.5 text-white hover:bg-indigo-700"
+                      title="Save chat name"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectChat(c.id)
+                        if (!isWidePanel) setHistoryOpen(false)
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <MessageSquare
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isCurrent
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate">{c.title}</span>
+                    </button>
 
-              <div className="flex shrink-0 items-center gap-1">
-                <span className="text-[10px] font-normal text-slate-400 group-hover:hidden dark:text-slate-500">
-                  {c.messages.length}
-                </span>
-                {chats.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onDeleteChat(c.id)
-                    }}
-                    className="hidden rounded p-0.5 text-slate-400 transition group-hover:inline-flex hover:text-rose-600 dark:hover:text-rose-400"
-                    title="Delete chat"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <span className="text-[10px] font-normal text-slate-400 group-hover:hidden dark:text-slate-500">
+                        {c.messages.length}
+                      </span>
+                      <div className="hidden items-center gap-0.5 group-hover:flex">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setRenamingChatId(c.id)
+                            setRenameChatText(c.title)
+                          }}
+                          className="rounded p-0.5 text-slate-400 transition hover:text-indigo-600 dark:hover:text-indigo-400"
+                          title="Rename chat"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onDeleteChat(c.id)
+                          }}
+                          className="rounded p-0.5 text-slate-400 transition hover:text-rose-600 dark:hover:text-rose-400"
+                          title="Delete chat"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
-            </div>
-          )
-        })}
+            )
+          })
+        )}
       </div>
     </div>
   )
@@ -204,7 +270,7 @@ export function TutorSidebar({
           <div className="flex min-w-0 items-center gap-1.5">
             <MessageSquare className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
             <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
-              {activeChat.title}
+              {activeChat ? activeChat.title : 'New Chat'}
             </span>
           </div>
         </div>

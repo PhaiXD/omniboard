@@ -14,6 +14,7 @@ import { FileLibraryView } from './components/FileLibraryView'
 import {
   PaperPageControlsOverlay,
   type PaperPageControlsOverlayProps,
+  type SelectedRegionBox,
 } from './components/PaperPageControlsOverlay'
 import { SelectionQuickBar } from './components/SelectionQuickBar'
 import { TopBar } from './components/TopBar'
@@ -32,11 +33,13 @@ import {
 import type { DemoScenario } from './lib/demoScenarios'
 import {
   clearAIDrawings,
+  computeCombinedBounds,
   executeDrawActions,
   focusShapes,
   getAIShapeIds,
 } from './lib/drawEngine'
 import {
+  appendImportedStudyPayload,
   applyImportedStudyPayload,
   parseStudyFile,
   type ImportedStudyPayload,
@@ -81,10 +84,14 @@ const NON_CREATION_TOOLS = new Set([
 
 const PaperOverlayContext = createContext<PaperPageControlsOverlayProps>({
   enabled: false,
+  selectedRegion: null,
+  importingLabel: null,
   onInsertPageAfter: () => {},
   onDeletePage: () => {},
   onMovePage: () => {},
   onAddPageAtEnd: () => {},
+  onImportFileAtEnd: () => {},
+  onClearRegion: () => {},
 })
 
 function PaperOverlayHost() {
@@ -109,6 +116,7 @@ export default function App() {
   const editorRef = useRef<Editor | null>(null)
   const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
   const toastTimerRef = useRef<number | null>(null)
+  const lastBrushRef = useRef<SelectedRegionBox | null>(null)
 
   const [editorReady, setEditorReady] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
@@ -118,6 +126,10 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [paperToast, setPaperToast] = useState<string | null>(null)
+  const [paperImportLabel, setPaperImportLabel] = useState<string | null>(null)
+  const [selectedRegion, setSelectedRegion] = useState<SelectedRegionBox | null>(
+    null
+  )
 
   // Workspace Folders & Documents (Whiteboard or Paper)
   const [folders, setFolders] = useState<WorkspaceFolder[]>(() =>
@@ -137,14 +149,14 @@ export default function App() {
     [activeDocId, documents]
   )
 
-  // Independent Multi-Chat State (does NOT reset when switching files!)
+  // Independent Multi-Chat State (lazy-created on first message!)
   const [initialChat] = useState(() => loadChatState())
   const [chats, setChats] = useState<ChatSession[]>(initialChat.chats)
-  const [activeChatId, setActiveChatId] = useState<string>(
+  const [activeChatId, setActiveChatId] = useState<string | null>(
     initialChat.activeChatId
   )
   const activeChat = useMemo(
-    () => chats.find((c) => c.id === activeChatId) || chats[0],
+    () => (activeChatId ? chats.find((c) => c.id === activeChatId) || null : null),
     [activeChatId, chats]
   )
 
@@ -215,14 +227,14 @@ export default function App() {
   const syncBoardStatus = useCallback(() => {
     const editor = editorRef.current
     if (!editor) return
-    setCaptureLabel(getCapturePreviewLabel(editor, capturePref))
+    setCaptureLabel(getCapturePreviewLabel(editor, capturePref, selectedRegion))
     setHasAIShapes(getAIShapeIds(editor).length > 0)
     const selected = editor
       .getSelectedShapeIds()
       .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
     setSelectedCount(selected.length)
     setIsGridMode(Boolean(editor.getInstanceState().isGridMode))
-  }, [capturePref])
+  }, [capturePref, selectedRegion])
 
   useEffect(() => {
     fetchHealth()
@@ -246,6 +258,33 @@ export default function App() {
     )
     const unsubSession = editor.store.listen(
       () => {
+        const brush = editor.getInstanceState().brush
+        if (brush && brush.w >= 20 && brush.h >= 20) {
+          lastBrushRef.current = {
+            x: brush.x,
+            y: brush.y,
+            w: brush.w,
+            h: brush.h,
+          }
+        } else if (!brush && lastBrushRef.current) {
+          const finishedRegion = lastBrushRef.current
+          lastBrushRef.current = null
+          const selected = editor
+            .getSelectedShapeIds()
+            .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
+          if (selected.length === 0) {
+            setSelectedRegion(finishedRegion)
+          } else {
+            setSelectedRegion(null)
+          }
+        } else {
+          const selected = editor
+            .getSelectedShapeIds()
+            .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
+          if (selected.length > 0) {
+            setSelectedRegion(null)
+          }
+        }
         syncBoardStatus()
       },
       { scope: 'session' }
@@ -257,6 +296,15 @@ export default function App() {
       window.clearInterval(interval)
     }
   }, [editorReady, syncBoardStatus])
+
+  useEffect(() => {
+    if (!selectedRegion) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedRegion(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedRegion])
 
   // Install Paper Mode guards so user ink & shapes stay strictly inside Paper pages
   useEffect(() => {
@@ -310,22 +358,24 @@ export default function App() {
     [activeDoc.id]
   )
 
-  const handlePaperPointerDownCapture = useCallback(
+  const handleCanvasPointerDownCapture = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      const isCanvasHit =
+        Boolean(target.closest('.tl-canvas')) &&
+        !target.closest(
+          '.tlui-layout, [data-paper-ui="true"], button, input, [role="menu"], [role="toolbar"]'
+        )
+      if (!isCanvasHit) return
+
+      if (selectedRegion) {
+        setSelectedRegion(null)
+      }
+
       if (activeDoc.format !== 'paper') return
       const editor = editorRef.current
       if (!editor || e.button !== 0) return
-
-      const target = e.target as HTMLElement | null
-      if (!target) return
-      if (
-        !target.closest('.tl-canvas') ||
-        target.closest(
-          '.tlui-layout, [data-paper-ui="true"], button, input, [role="menu"], [role="toolbar"]'
-        )
-      ) {
-        return
-      }
 
       const currentTool = editor.getCurrentToolId()
       if (NON_CREATION_TOOLS.has(currentTool)) return
@@ -337,7 +387,7 @@ export default function App() {
         showPaperNotice('Write or draw inside a paper page.')
       }
     },
-    [activeDoc.format, showPaperNotice]
+    [activeDoc.format, selectedRegion, showPaperNotice]
   )
 
   const handleSaveSettings = useCallback((next: AISettings) => {
@@ -345,11 +395,31 @@ export default function App() {
     saveAISettings(next)
   }, [])
 
-  const appendMessageToActiveChat = useCallback(
-    (msg: ChatMessage, updateTitleFromUserText?: string) => {
+  const appendMessageToChat = useCallback(
+    (
+      targetChatId: string | null,
+      msg: ChatMessage,
+      updateTitleFromUserText?: string
+    ): string => {
+      const existing = targetChatId
+        ? chats.find((c) => c.id === targetChatId)
+        : undefined
+      if (!existing) {
+        const created = createChatSession(
+          deriveChatTitle(updateTitleFromUserText || 'New Chat')
+        )
+        const populated: ChatSession = {
+          ...created,
+          messages: [msg],
+        }
+        setChats((prev) => [populated, ...prev])
+        setActiveChatId(populated.id)
+        return populated.id
+      }
+
       setChats((prev) =>
         prev.map((chat) => {
-          if (chat.id !== activeChat.id) return chat
+          if (chat.id !== existing.id) return chat
           const isFirstUser =
             Boolean(updateTitleFromUserText) &&
             !chat.messages.some((m) => m.role === 'user')
@@ -363,8 +433,9 @@ export default function App() {
           }
         })
       )
+      return existing.id
     },
-    [activeChat.id]
+    [chats]
   )
 
   const handleSend = useCallback(
@@ -372,10 +443,26 @@ export default function App() {
       const editor = editorRef.current
       if (!editor || isLoading) return
 
+      const regionForCapture = selectedRegion
+      const selectedShapeIds = editor
+        .getSelectedShapeIds()
+        .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
+      const anchorBounds =
+        regionForCapture ||
+        (selectedShapeIds.length > 0
+          ? computeCombinedBounds(editor, selectedShapeIds)
+          : null)
+
       setIsLoading(true)
       setSidebarOpen(true)
+      let resolvedChatId: string | null = activeChat?.id ?? null
+
       try {
-        const snapshot = await captureBoardForAI(editor, capturePref)
+        const snapshot = await captureBoardForAI(
+          editor,
+          capturePref,
+          regionForCapture
+        )
         const userMsg: ChatMessage = {
           id: crypto.randomUUID(),
           role: 'user',
@@ -383,12 +470,15 @@ export default function App() {
           captureMode: snapshot.captureMode,
         }
 
-        const historyPayload = activeChat.messages.slice(-12).map((m) => ({
-          role: m.role,
-          text: m.text,
-        }))
+        const historyPayload = (activeChat?.messages ?? [])
+          .slice(-12)
+          .map((m) => ({
+            role: m.role,
+            text: m.text,
+          }))
 
-        appendMessageToActiveChat(userMsg, text)
+        resolvedChatId = appendMessageToChat(resolvedChatId, userMsg, text)
+        setSelectedRegion(null)
 
         const isOpenAI = aiSettings.provider === 'openai'
         const response = await sendTutorMessage({
@@ -406,7 +496,11 @@ export default function App() {
           editor,
           response.actions || [],
           turnId,
-          handleEnsurePaperPageCount
+          {
+            anchorBounds,
+            paperStyle: activeDoc.paperStyle || 'ruled',
+            onEnsurePaperPages: handleEnsurePaperPageCount,
+          }
         )
 
         if (createdIds.length > 0) {
@@ -424,7 +518,7 @@ export default function App() {
           searchQuery: response.searchQuery,
           sources: response.sources,
         }
-        appendMessageToActiveChat(aiMsg)
+        appendMessageToChat(resolvedChatId, aiMsg)
         setDocuments((prev) =>
           prev.map((d) =>
             d.id === activeDoc.id ? { ...d, updatedAt: Date.now() } : d
@@ -440,7 +534,7 @@ export default function App() {
           errorText = `Error: ${err.message}`
         }
 
-        appendMessageToActiveChat({
+        appendMessageToChat(resolvedChatId, {
           id: crypto.randomUUID(),
           role: 'assistant',
           text: errorText,
@@ -451,13 +545,15 @@ export default function App() {
       }
     },
     [
-      activeChat.messages,
+      activeChat,
       activeDoc.id,
+      activeDoc.paperStyle,
       aiSettings,
-      appendMessageToActiveChat,
+      appendMessageToChat,
       capturePref,
       handleEnsurePaperPageCount,
       isLoading,
+      selectedRegion,
       syncBoardStatus,
     ]
   )
@@ -473,7 +569,7 @@ export default function App() {
           'I just uploaded this problem image onto the board. Look at it and guide me through solving it step-by-step!'
         )
       } catch (err) {
-        appendMessageToActiveChat({
+        appendMessageToChat(activeChat?.id ?? null, {
           id: crypto.randomUUID(),
           role: 'assistant',
           text:
@@ -484,12 +580,12 @@ export default function App() {
         })
       }
     },
-    [appendMessageToActiveChat, handleSend, isLoading, syncBoardStatus]
+    [activeChat?.id, appendMessageToChat, handleSend, isLoading, syncBoardStatus]
   )
 
   const handleSelectCheckpoint = useCallback(
     (messageId: string, optionIdx: number) => {
-      if (isLoading) return
+      if (isLoading || !activeChat) return
       const targetMsg = activeChat.messages.find((m) => m.id === messageId)
       if (
         !targetMsg?.checkpoint ||
@@ -519,7 +615,7 @@ export default function App() {
         `For the checkpoint "${targetMsg.checkpoint.question}", I chose: "${chosenOption.label}".`
       )
     },
-    [activeChat.id, activeChat.messages, handleSend, isLoading]
+    [activeChat, handleSend, isLoading]
   )
 
   const handleRunDemo = useCallback(
@@ -528,6 +624,7 @@ export default function App() {
       if (!editor || isLoading) return
 
       setIsLoading(true)
+      let resolvedChatId: string | null = activeChat?.id ?? null
       try {
         const userMsg: ChatMessage = {
           id: crypto.randomUUID(),
@@ -535,7 +632,11 @@ export default function App() {
           text: scenario.prompt,
           captureMode: 'demo',
         }
-        appendMessageToActiveChat(userMsg, scenario.prompt)
+        resolvedChatId = appendMessageToChat(
+          resolvedChatId,
+          userMsg,
+          scenario.prompt
+        )
 
         const response = scenario.buildResponse(editor)
         const turnId = crypto.randomUUID()
@@ -543,13 +644,16 @@ export default function App() {
           editor,
           response.actions,
           turnId,
-          handleEnsurePaperPageCount
+          {
+            paperStyle: activeDoc.paperStyle || 'ruled',
+            onEnsurePaperPages: handleEnsurePaperPageCount,
+          }
         )
         if (createdIds.length > 0) {
           setLastAIShapeIds(createdIds)
         }
 
-        appendMessageToActiveChat({
+        appendMessageToChat(resolvedChatId, {
           id: turnId,
           role: 'assistant',
           text: response.reply,
@@ -564,7 +668,9 @@ export default function App() {
       }
     },
     [
-      appendMessageToActiveChat,
+      activeChat?.id,
+      activeDoc.paperStyle,
+      appendMessageToChat,
       handleEnsurePaperPageCount,
       isLoading,
       syncBoardStatus,
@@ -677,21 +783,59 @@ export default function App() {
     [activeDoc.format, activeDoc.id, syncBoardStatus]
   )
 
+  const handleAppendImportedFileToPaper = useCallback(
+    async (file: File) => {
+      const editor = editorRef.current
+      if (!editor || activeDoc.format !== 'paper') return
+
+      setPaperImportLabel('Importing...')
+      try {
+        const payload = await parseStudyFile(file, setPaperImportLabel)
+        const nextCount = appendImportedStudyPayload(editor, payload)
+        setDocuments((prev) =>
+          prev.map((d) =>
+            d.id === activeDoc.id
+              ? { ...d, pageCount: nextCount, updatedAt: Date.now() }
+              : d
+          )
+        )
+        syncBoardStatus()
+        showPaperNotice(
+          `Added ${payload.pages.length} ${payload.pages.length === 1 ? 'page' : 'pages'} from ${file.name}.`
+        )
+      } catch (err) {
+        showPaperNotice(
+          err instanceof Error ? err.message : 'Could not import file.'
+        )
+      } finally {
+        setPaperImportLabel(null)
+      }
+    },
+    [activeDoc.format, activeDoc.id, showPaperNotice, syncBoardStatus]
+  )
+
   const paperOverlayValue = useMemo<PaperPageControlsOverlayProps>(
     () => ({
       enabled: editorReady && activeDoc.format === 'paper',
+      selectedRegion,
+      importingLabel: paperImportLabel,
       onInsertPageAfter: handleInsertPaperPageAfter,
       onDeletePage: handleDeletePaperPage,
       onMovePage: handleMovePaperPage,
       onAddPageAtEnd: handleAddPaperPage,
+      onImportFileAtEnd: handleAppendImportedFileToPaper,
+      onClearRegion: () => setSelectedRegion(null),
     }),
     [
       editorReady,
       activeDoc.format,
+      selectedRegion,
+      paperImportLabel,
       handleInsertPaperPageAfter,
       handleDeletePaperPage,
       handleMovePaperPage,
       handleAddPaperPage,
+      handleAppendImportedFileToPaper,
     ]
   )
 
@@ -700,6 +844,7 @@ export default function App() {
     (docId: string) => {
       if (docId === activeDocId) return
       setEditorReady(false)
+      setSelectedRegion(null)
       setLastAIShapeIds([])
       setActiveDocId(docId)
     },
@@ -716,6 +861,7 @@ export default function App() {
       const newDoc = createDocumentRecord(opts)
       setDocuments((prev) => [newDoc, ...prev])
       setEditorReady(false)
+      setSelectedRegion(null)
       setLastAIShapeIds([])
       setActiveDocId(newDoc.id)
       setLibraryOpen(false)
@@ -742,6 +888,7 @@ export default function App() {
       pendingImportRef.current.set(newDoc.id, payload)
       setDocuments((prev) => [newDoc, ...prev])
       setEditorReady(false)
+      setSelectedRegion(null)
       setLastAIShapeIds([])
       setActiveDocId(newDoc.id)
       setLibraryOpen(false)
@@ -834,20 +981,25 @@ export default function App() {
     })
   }, [])
 
-  // Chat thread actions
+  // Chat thread actions (lazy creation on first message; any chat can be deleted or renamed)
   const handleNewChat = useCallback(() => {
-    const next = createChatSession(`Chat ${chats.length + 1}`)
-    setChats((prev) => [next, ...prev])
-    setActiveChatId(next.id)
-  }, [chats.length])
+    setActiveChatId(null)
+  }, [])
+
+  const handleRenameChat = useCallback((chatId: string, title: string) => {
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId ? { ...c, title, updatedAt: Date.now() } : c
+      )
+    )
+  }, [])
 
   const handleDeleteChat = useCallback(
     (chatId: string) => {
       setChats((prev) => {
-        if (prev.length <= 1) return prev
         const remaining = prev.filter((c) => c.id !== chatId)
-        if (activeChatId === chatId && remaining.length > 0) {
-          setActiveChatId(remaining[0].id)
+        if (activeChatId === chatId) {
+          setActiveChatId(remaining[0]?.id ?? null)
         }
         return remaining
       })
@@ -879,7 +1031,7 @@ export default function App() {
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
-          onPointerDownCapture={handlePaperPointerDownCapture}
+          onPointerDownCapture={handleCanvasPointerDownCapture}
           className={`relative isolate z-0 h-full min-w-0 flex-1 ${
             activeDoc.format === 'paper' ? 'omniboard-paper-mode' : ''
           }`}
@@ -895,8 +1047,10 @@ export default function App() {
 
           <SelectionQuickBar
             selectedCount={selectedCount}
+            hasRegionSelection={Boolean(selectedRegion)}
             isLoading={isLoading}
             onQuickAction={handleSend}
+            onClearRegion={() => setSelectedRegion(null)}
           />
 
           {paperToast && (
@@ -915,6 +1069,7 @@ export default function App() {
             activeChat={activeChat}
             onSelectChat={setActiveChatId}
             onNewChat={handleNewChat}
+            onRenameChat={handleRenameChat}
             onDeleteChat={handleDeleteChat}
             capturePref={capturePref}
             onCapturePrefChange={setCapturePref}

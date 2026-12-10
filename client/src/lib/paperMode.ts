@@ -14,7 +14,7 @@ export const PAPER_PAGE_GAP = 68
 
 let paperSystemMutationDepth = 0
 
-function runPaperSystemMutation(editor: Editor, fn: () => void): void {
+export function runPaperSystemMutation(editor: Editor, fn: () => void): void {
   paperSystemMutationDepth++
   try {
     editor.run(fn, { history: 'ignore', ignoreShapeLock: true })
@@ -62,6 +62,39 @@ export function isPointInsidePaper(
   pt: { x: number; y: number }
 ): boolean {
   return Boolean(findContainingPaperFrame(editor, pt))
+}
+
+export function getActiveViewportPaperFrame(
+  editor: Editor
+): TLFrameShape | null {
+  const frames = getPaperFrames(editor)
+  if (frames.length === 0) return null
+
+  const vp = editor.getViewportPageBounds()
+  const vpTop = vp.y
+  const vpBottom = vp.y + vp.h
+  const vpCenterY = vp.y + vp.h / 2
+
+  let bestOverlap = 0
+  let bestFrame: TLFrameShape | null = null
+
+  for (const frame of frames) {
+    const fTop = frame.y
+    const fBottom = frame.y + frame.props.h
+    const overlap = Math.max(0, Math.min(vpBottom, fBottom) - Math.max(vpTop, fTop))
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap
+      bestFrame = frame
+    }
+  }
+
+  if (bestFrame) return bestFrame
+
+  return frames.reduce((best, cand) => {
+    const bestDist = Math.abs(vpCenterY - (best.y + best.props.h / 2))
+    const candDist = Math.abs(vpCenterY - (cand.y + cand.props.h / 2))
+    return candDist < bestDist ? cand : best
+  }, frames[0])
 }
 
 function buildPaperFrameAndLines(
@@ -544,6 +577,90 @@ export function installPaperModeGuards(
     return originalCanBindShapes(opts)
   }
 
+  const originalPutContent = editor.putContentOntoCurrentPage.bind(editor)
+  editor.putContentOntoCurrentPage = (content, opts = {}) => {
+    const targetFrame = getActiveViewportPaperFrame(editor)
+    if (!targetFrame) {
+      return originalPutContent(content, opts)
+    }
+
+    const vp = editor.getViewportPageBounds()
+    const useExplicitPoint = Boolean(opts.point && isPointInsidePaper(editor, opts.point))
+
+    const visTop = Math.max(targetFrame.y + 40, vp.y + 40)
+    const visBottom = Math.min(targetFrame.y + targetFrame.props.h - 40, vp.y + vp.h - 40)
+    const centerY =
+      visBottom > visTop
+        ? (visTop + visBottom) / 2
+        : targetFrame.y + targetFrame.props.h / 2
+
+    const desiredPoint = useExplicitPoint
+      ? opts.point!
+      : {
+          x: Math.min(
+            targetFrame.x + targetFrame.props.w - 60,
+            Math.max(targetFrame.x + 60, targetFrame.x + targetFrame.props.w / 2)
+          ),
+          y: centerY,
+        }
+
+    const destFrame =
+      findContainingPaperFrame(editor, desiredPoint) || targetFrame
+
+    runPaperSystemMutation(editor, () => {
+      originalPutContent(content, {
+        ...opts,
+        point: desiredPoint,
+        preservePosition: false,
+        select: true,
+      })
+
+      const pastedIds = editor
+        .getSelectedShapeIds()
+        .filter((id) => {
+          const s = editor.getShape(id)
+          return s && !s.meta?.isPaperTemplate && !s.meta?.isPaperPage
+        })
+
+      if (pastedIds.length > 0) {
+        editor.reparentShapes(pastedIds, destFrame.id)
+
+        // Ensure pasted shapes fit cleanly inside destFrame boundaries
+        const clampUpdates: Array<Parameters<Editor['updateShapes']>[0][number]> = []
+        for (const id of pastedIds) {
+          const s = editor.getShape(id)
+          const b = editor.getShapePageBounds(id)
+          if (!s || !b) continue
+          let dx = 0
+          let dy = 0
+          if (b.x < destFrame.x + 12) {
+            dx = destFrame.x + 12 - b.x
+          } else if (b.x + b.w > destFrame.x + destFrame.props.w - 12) {
+            dx = destFrame.x + destFrame.props.w - 12 - (b.x + b.w)
+          }
+          if (b.y < destFrame.y + 12) {
+            dy = destFrame.y + 12 - b.y
+          } else if (b.y + b.h > destFrame.y + destFrame.props.h - 12) {
+            dy = destFrame.y + destFrame.props.h - 12 - (b.y + b.h)
+          }
+          if (dx !== 0 || dy !== 0) {
+            clampUpdates.push({
+              id: s.id,
+              type: s.type,
+              x: Math.max(8, Math.min(destFrame.props.w - 24, s.x + dx)),
+              y: Math.max(8, Math.min(destFrame.props.h - 24, s.y + dy)),
+            })
+          }
+        }
+        if (clampUpdates.length > 0) {
+          editor.updateShapes(clampUpdates)
+        }
+      }
+    })
+
+    return editor
+  }
+
   const unsubAfterCreate = editor.sideEffects.registerAfterCreateHandler(
     'shape',
     (shape) => {
@@ -688,6 +805,7 @@ export function installPaperModeGuards(
 
   return () => {
     editor.canBindShapes = originalCanBindShapes
+    editor.putContentOntoCurrentPage = originalPutContent
     unsubAfterCreate()
     unsubBeforeChange()
     unsubBeforeInstanceState()

@@ -1,6 +1,12 @@
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { AssetRecordType, createShapeId, toRichText, type Editor } from 'tldraw'
+import {
+  AssetRecordType,
+  createShapeId,
+  toRichText,
+  type Editor,
+  type TLFrameShape,
+} from 'tldraw'
 import type { PaperStyle } from '../types/protocol'
 import { focusBounds } from './drawEngine'
 import {
@@ -8,6 +14,7 @@ import {
   PAPER_PAGE_W,
   ensurePaperPages,
   getPaperFrames,
+  runPaperSystemMutation,
 } from './paperMode'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -188,7 +195,99 @@ export async function parseStudyFile(
     }
   }
 
-  throw new Error('Unsupported file format. Please choose a PDF, image, .txt, or .md file.')
+  throw new Error(
+    'Unsupported file format. Please choose a PDF, image, .txt, or .md file.'
+  )
+}
+
+function populateImportedPagesIntoFrames(
+  editor: Editor,
+  payload: ImportedStudyPayload,
+  targetFrames: TLFrameShape[],
+  startPageOffset: number
+): void {
+  runPaperSystemMutation(editor, () => {
+    for (let i = 0; i < payload.pages.length; i++) {
+      const page = payload.pages[i]
+      const frame = targetFrames[i]
+      if (!frame) continue
+      const pageNumber = startPageOffset + i + 1
+
+      if (page.dataUrl) {
+        const assetId = AssetRecordType.createId()
+        const isPng = page.dataUrl.startsWith('data:image/png')
+        editor.createAssets([
+          {
+            id: assetId,
+            type: 'image',
+            typeName: 'asset',
+            props: {
+              name: `${payload.title}-page-${pageNumber}`,
+              src: page.dataUrl,
+              w: page.width,
+              h: page.height,
+              mimeType: isPng ? 'image/png' : 'image/jpeg',
+              isAnimated: false,
+            },
+            meta: {},
+          },
+        ])
+
+        const pad = 12
+        const fitScale = Math.min(
+          (PAPER_PAGE_W - pad * 2) / page.width,
+          (PAPER_PAGE_H - pad * 2) / page.height
+        )
+        const w = Math.max(10, Math.round(page.width * fitScale))
+        const h = Math.max(10, Math.round(page.height * fitScale))
+        const x = Math.round((PAPER_PAGE_W - w) / 2)
+        const y = Math.round((PAPER_PAGE_H - h) / 2)
+
+        const shapeId = createShapeId()
+        editor.createShape({
+          id: shapeId,
+          type: 'image',
+          parentId: frame.id,
+          x,
+          y,
+          isLocked: true,
+          meta: {
+            isImportedPage: true,
+            pageNumber,
+          },
+          props: {
+            assetId,
+            w,
+            h,
+          },
+        })
+        editor.sendToBack([shapeId])
+      } else if (page.text) {
+        const shapeId = createShapeId()
+        editor.createShape({
+          id: shapeId,
+          type: 'text',
+          parentId: frame.id,
+          x: 88,
+          y: 56,
+          isLocked: true,
+          meta: {
+            isImportedPage: true,
+            pageNumber,
+          },
+          props: {
+            richText: toRichText(page.text),
+            color: 'black',
+            size: 's',
+            font: 'sans',
+            autoSize: false,
+            w: PAPER_PAGE_W - 120,
+            textAlign: 'start',
+          },
+        })
+      }
+    }
+  })
 }
 
 export function applyImportedStudyPayload(
@@ -198,95 +297,41 @@ export function applyImportedStudyPayload(
   const count = Math.max(1, payload.pages.length)
   ensurePaperPages(editor, count, payload.paperStyle, false)
   const frames = getPaperFrames(editor)
-
-  editor.run(
-    () => {
-      for (let i = 0; i < payload.pages.length; i++) {
-        const page = payload.pages[i]
-        const frame = frames[i]
-        if (!frame) continue
-
-        if (page.dataUrl) {
-          const assetId = AssetRecordType.createId()
-          const isPng = page.dataUrl.startsWith('data:image/png')
-          editor.createAssets([
-            {
-              id: assetId,
-              type: 'image',
-              typeName: 'asset',
-              props: {
-                name: `${payload.title}-page-${i + 1}`,
-                src: page.dataUrl,
-                w: page.width,
-                h: page.height,
-                mimeType: isPng ? 'image/png' : 'image/jpeg',
-                isAnimated: false,
-              },
-              meta: {},
-            },
-          ])
-
-          const pad = 12
-          const fitScale = Math.min(
-            (PAPER_PAGE_W - pad * 2) / page.width,
-            (PAPER_PAGE_H - pad * 2) / page.height
-          )
-          const w = Math.max(10, Math.round(page.width * fitScale))
-          const h = Math.max(10, Math.round(page.height * fitScale))
-          const x = Math.round((PAPER_PAGE_W - w) / 2)
-          const y = Math.round((PAPER_PAGE_H - h) / 2)
-
-          const shapeId = createShapeId()
-          editor.createShape({
-            id: shapeId,
-            type: 'image',
-            parentId: frame.id,
-            x,
-            y,
-            isLocked: true,
-            meta: {
-              isImportedPage: true,
-              pageNumber: i + 1,
-            },
-            props: {
-              assetId,
-              w,
-              h,
-            },
-          })
-          editor.sendToBack([shapeId])
-        } else if (page.text) {
-          const shapeId = createShapeId()
-          editor.createShape({
-            id: shapeId,
-            type: 'text',
-            parentId: frame.id,
-            x: 88,
-            y: 56,
-            isLocked: true,
-            meta: {
-              isImportedPage: true,
-              pageNumber: i + 1,
-            },
-            props: {
-              richText: toRichText(page.text),
-              color: 'black',
-              size: 's',
-              font: 'sans',
-              autoSize: false,
-              w: PAPER_PAGE_W - 120,
-              textAlign: 'start',
-            },
-          })
-        }
-      }
-    },
-    { history: 'ignore', ignoreShapeLock: true }
-  )
+  populateImportedPagesIntoFrames(editor, payload, frames, 0)
 
   focusBounds(
     editor,
     { x: 0, y: 0, w: PAPER_PAGE_W, h: Math.min(PAPER_PAGE_H, 740) },
     300
   )
+}
+
+export function appendImportedStudyPayload(
+  editor: Editor,
+  payload: ImportedStudyPayload
+): number {
+  const existingFrames = getPaperFrames(editor)
+  const startIdx = existingFrames.length
+  const totalCount = startIdx + Math.max(1, payload.pages.length)
+
+  ensurePaperPages(editor, totalCount, payload.paperStyle, false)
+  const allFrames = getPaperFrames(editor)
+  const addedFrames = allFrames.slice(startIdx)
+  populateImportedPagesIntoFrames(editor, payload, addedFrames, startIdx)
+
+  const firstNewFrame = addedFrames[0] || allFrames[startIdx]
+  if (firstNewFrame) {
+    focusBounds(
+      editor,
+      {
+        x: 0,
+        y: firstNewFrame.y,
+        w: PAPER_PAGE_W,
+        h: Math.min(PAPER_PAGE_H, 740),
+      },
+      380
+    )
+  }
+
+  return allFrames.length
 }

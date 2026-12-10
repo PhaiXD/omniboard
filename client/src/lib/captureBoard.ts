@@ -1,4 +1,4 @@
-import type { Box, Editor, TLShape, TLShapeId } from 'tldraw'
+import { Box, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type {
   BoardSnapshot,
   CapturePreference,
@@ -8,6 +8,13 @@ import type {
 const MAX_AUTO_BOARD_SPAN = 2600
 const MAX_IMAGE_DIM = 1280
 const MAX_SHAPES_METADATA = 150
+
+export interface CaptureRegion {
+  x: number
+  y: number
+  w: number
+  h: number
+}
 
 function boxesIntersect(
   a: { x: number; y: number; w: number; h: number },
@@ -48,20 +55,56 @@ function extractShapeText(shape: TLShape): string | undefined {
 
 function resolveTargetShapes(
   editor: Editor,
-  preference: CapturePreference
-): { shapeIds: TLShapeId[]; effectiveMode: string } {
+  preference: CapturePreference,
+  selectedRegion?: CaptureRegion | null
+): {
+  shapeIds: TLShapeId[]
+  effectiveMode: string
+  cropBounds?: Box
+} {
   const allIds = [...editor.getCurrentPageShapeIds()].filter((id) => {
     const s = editor.getShape(id)
     return s && !s.meta?.isPaperTemplate
   })
   if (allIds.length === 0) {
-    return { shapeIds: [], effectiveMode: 'empty' }
+    return {
+      shapeIds: [],
+      effectiveMode: selectedRegion ? 'selected area' : 'empty',
+    }
   }
 
   const selectedIds = editor.getSelectedShapeIds().filter((id) => {
     const s = editor.getShape(id)
     return s && !s.meta?.isPaperTemplate
   })
+
+  if (selectedIds.length > 0 && preference !== 'all' && preference !== 'viewport') {
+    return {
+      shapeIds: selectedIds,
+      effectiveMode: preference === 'selection' ? 'selection' : 'auto (selection)',
+    }
+  }
+
+  if (
+    selectedRegion &&
+    (preference === 'auto' || preference === 'selection')
+  ) {
+    const padded = new Box(
+      selectedRegion.x - 12,
+      selectedRegion.y - 12,
+      selectedRegion.w + 24,
+      selectedRegion.h + 24
+    )
+    const intersectingIds = allIds.filter((id) => {
+      const b = editor.getShapePageBounds(id)
+      return b ? boxesIntersect(b, padded) : false
+    })
+    return {
+      shapeIds: intersectingIds,
+      effectiveMode: 'selected area',
+      cropBounds: padded,
+    }
+  }
 
   if (preference === 'selection') {
     if (selectedIds.length > 0) {
@@ -88,11 +131,6 @@ function resolveTargetShapes(
     return inView.length > 0
       ? { shapeIds: inView, effectiveMode: 'viewport' }
       : { shapeIds: allIds, effectiveMode: 'whole board' }
-  }
-
-  // Auto 3-tier capture: Selection -> Whole board (if reasonable) -> Viewport
-  if (selectedIds.length > 0) {
-    return { shapeIds: selectedIds, effectiveMode: 'auto (selection)' }
   }
 
   const contentBoxes = allIds
@@ -145,24 +183,39 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 export function getCapturePreviewLabel(
   editor: Editor | null,
-  preference: CapturePreference
+  preference: CapturePreference,
+  selectedRegion?: CaptureRegion | null
 ): string {
   if (!editor) return 'Canvas loading...'
-  const { shapeIds, effectiveMode } = resolveTargetShapes(editor, preference)
+  const { shapeIds, effectiveMode, cropBounds } = resolveTargetShapes(
+    editor,
+    preference,
+    selectedRegion
+  )
+  if (cropBounds) {
+    return shapeIds.length > 0
+      ? `selected area · ${shapeIds.length} ${shapeIds.length === 1 ? 'item' : 'items'}`
+      : 'selected area'
+  }
   if (shapeIds.length === 0) return 'Empty board'
   return `${effectiveMode} · ${shapeIds.length} ${shapeIds.length === 1 ? 'shape' : 'shapes'}`
 }
 
 export async function captureBoardForAI(
   editor: Editor,
-  preference: CapturePreference
+  preference: CapturePreference,
+  selectedRegion?: CaptureRegion | null
 ): Promise<BoardSnapshot> {
-  const { shapeIds, effectiveMode } = resolveTargetShapes(editor, preference)
+  const { shapeIds, effectiveMode, cropBounds } = resolveTargetShapes(
+    editor,
+    preference,
+    selectedRegion
+  )
   if (shapeIds.length === 0) {
     return {
       imageBase64: null,
       mimeType: 'image/png',
-      captureMode: 'empty',
+      captureMode: effectiveMode,
       shapeCount: 0,
       shapes: [],
     }
@@ -191,14 +244,19 @@ export async function captureBoardForAI(
     })
   }
 
-  const combined = combineBounds(boxes)
-  const maxSpan = combined ? Math.max(combined.w, combined.h) : 800
+  const maxSpan = cropBounds
+    ? Math.max(cropBounds.w, cropBounds.h)
+    : (() => {
+        const combined = combineBounds(boxes)
+        return combined ? Math.max(combined.w, combined.h) : 800
+      })()
   const scale = Math.min(1.5, Math.max(0.35, MAX_IMAGE_DIM / maxSpan))
 
   const exported = await editor.toImage(shapeIds, {
+    ...(cropBounds ? { bounds: cropBounds } : {}),
     format: 'png',
     background: true,
-    padding: 32,
+    padding: cropBounds ? 12 : 32,
     pixelRatio: 1,
     scale,
   })
