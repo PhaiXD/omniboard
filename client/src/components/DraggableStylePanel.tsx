@@ -12,24 +12,49 @@ import {
 
 const STORAGE_KEY = 'omniboard_style_panel_v1'
 const EDGE_MARGIN = 8
+const SNAP_THRESHOLD = 18
+
+interface StylePanelPos {
+  alignX: 'left' | 'right'
+  offsetX: number
+  y: number
+}
 
 interface StylePanelState {
   open: boolean
-  pos: { x: number; y: number } | null
+  pos: StylePanelPos | null
 }
 
 function loadStylePanelState(): StylePanelState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { open: true, pos: null }
-    const parsed = JSON.parse(raw) as Partial<StylePanelState>
+    const parsed = JSON.parse(raw) as {
+      open?: unknown
+      pos?: Record<string, unknown> | null
+    }
     const open = typeof parsed.open === 'boolean' ? parsed.open : true
-    const pos =
-      parsed.pos &&
-      typeof parsed.pos.x === 'number' &&
-      typeof parsed.pos.y === 'number'
-        ? { x: parsed.pos.x, y: parsed.pos.y }
-        : null
+    const rawPos = parsed.pos
+    let pos: StylePanelPos | null = null
+    if (rawPos && typeof rawPos === 'object') {
+      if (
+        (rawPos.alignX === 'left' || rawPos.alignX === 'right') &&
+        typeof rawPos.offsetX === 'number' &&
+        typeof rawPos.y === 'number'
+      ) {
+        pos = {
+          alignX: rawPos.alignX,
+          offsetX: rawPos.offsetX,
+          y: rawPos.y,
+        }
+      } else if (typeof rawPos.x === 'number' && typeof rawPos.y === 'number') {
+        pos = {
+          alignX: 'left',
+          offsetX: rawPos.x,
+          y: rawPos.y,
+        }
+      }
+    }
     return { open, pos }
   } catch {
     return { open: true, pos: null }
@@ -60,7 +85,7 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
     setPanelState((prev) => ({ ...prev, open: nextOpen }))
   }, [])
 
-  const setPos = useCallback((nextPos: { x: number; y: number } | null) => {
+  const setPos = useCallback((nextPos: StylePanelPos | null) => {
     setPanelState((prev) => ({ ...prev, pos: nextPos }))
   }, [])
 
@@ -72,18 +97,62 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
     }
   }, [panelState])
 
-  const clampPos = useCallback(
-    (x: number, y: number, panelW: number, panelH: number) => {
+  const toAnchoredPos = useCallback(
+    (
+      rawLeft: number,
+      rawTop: number,
+      panelW: number,
+      panelH: number
+    ): StylePanelPos => {
       const layoutEl = wrapperRef.current?.closest(
         '.tlui-layout'
       ) as HTMLElement | null
-      if (!layoutEl) return { x, y }
+      if (!layoutEl) {
+        return {
+          alignX: 'left',
+          offsetX: Math.max(EDGE_MARGIN, rawLeft),
+          y: Math.max(EDGE_MARGIN, rawTop),
+        }
+      }
       const rect = layoutEl.getBoundingClientRect()
-      const maxX = Math.max(EDGE_MARGIN, rect.width - panelW - EDGE_MARGIN)
+      const maxLeft = Math.max(EDGE_MARGIN, rect.width - panelW - EDGE_MARGIN)
+      const maxTop = Math.max(EDGE_MARGIN, rect.height - panelH - EDGE_MARGIN)
+      const clampedLeft = Math.min(maxLeft, Math.max(EDGE_MARGIN, rawLeft))
+      const y = Math.min(maxTop, Math.max(EDGE_MARGIN, rawTop))
+      const distLeft = clampedLeft - EDGE_MARGIN
+      const distRight = maxLeft - clampedLeft
+
+      if (distRight <= SNAP_THRESHOLD) {
+        return { alignX: 'right', offsetX: EDGE_MARGIN, y }
+      }
+      if (distLeft <= SNAP_THRESHOLD) {
+        return { alignX: 'left', offsetX: EDGE_MARGIN, y }
+      }
+      if (distRight < distLeft) {
+        return {
+          alignX: 'right',
+          offsetX: Math.max(EDGE_MARGIN, rect.width - panelW - clampedLeft),
+          y,
+        }
+      }
+      return { alignX: 'left', offsetX: clampedLeft, y }
+    },
+    []
+  )
+
+  const clampAnchoredPos = useCallback(
+    (p: StylePanelPos, panelW: number, panelH: number): StylePanelPos => {
+      const layoutEl = wrapperRef.current?.closest(
+        '.tlui-layout'
+      ) as HTMLElement | null
+      if (!layoutEl) return p
+      const rect = layoutEl.getBoundingClientRect()
+      const maxOffsetX = Math.max(EDGE_MARGIN, rect.width - panelW - EDGE_MARGIN)
       const maxY = Math.max(EDGE_MARGIN, rect.height - panelH - EDGE_MARGIN)
       return {
-        x: Math.min(maxX, Math.max(EDGE_MARGIN, x)),
-        y: Math.min(maxY, Math.max(EDGE_MARGIN, y)),
+        alignX: p.alignX,
+        offsetX: Math.min(maxOffsetX, Math.max(EDGE_MARGIN, p.offsetX)),
+        y: Math.min(maxY, Math.max(EDGE_MARGIN, p.y)),
       }
     },
     []
@@ -101,13 +170,18 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       if (panelRect.width === 0 || panelRect.height === 0) return
       setPanelState((prev) => {
         if (!prev.pos) return prev
-        const clamped = clampPos(
-          prev.pos.x,
-          prev.pos.y,
+        const clamped = clampAnchoredPos(
+          prev.pos,
           panelRect.width,
           panelRect.height
         )
-        if (clamped.x === prev.pos.x && clamped.y === prev.pos.y) return prev
+        if (
+          clamped.alignX === prev.pos.alignX &&
+          clamped.offsetX === prev.pos.offsetX &&
+          clamped.y === prev.pos.y
+        ) {
+          return prev
+        }
         return { ...prev, pos: clamped }
       })
     }
@@ -121,7 +195,7 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       ro.disconnect()
       window.removeEventListener('resize', reclamp)
     }
-  }, [pos, open, clampPos])
+  }, [pos, open, clampAnchoredPos])
 
   const startDrag = useCallback(
     (e: React.PointerEvent, onClickWithoutDrag?: () => void) => {
@@ -152,7 +226,12 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
           setIsDragging(true)
         }
         if (moved) {
-          const nextPos = clampPos(startLeft + dx, startTop + dy, panelW, panelH)
+          const nextPos = toAnchoredPos(
+            startLeft + dx,
+            startTop + dy,
+            panelW,
+            panelH
+          )
           setPanelState((prev) => ({ ...prev, pos: nextPos }))
         }
       }
@@ -172,7 +251,7 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       window.addEventListener('pointerup', handleEnd)
       window.addEventListener('pointercancel', handleEnd)
     },
-    [clampPos]
+    [toAnchoredPos]
   )
 
   if (!styles) return null
@@ -189,7 +268,9 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       ref={wrapperRef}
       style={
         pos
-          ? { position: 'absolute', left: pos.x, top: pos.y, zIndex: 300 }
+          ? pos.alignX === 'right'
+            ? { position: 'absolute', right: pos.offsetX, top: pos.y, zIndex: 300 }
+            : { position: 'absolute', left: pos.offsetX, top: pos.y, zIndex: 300 }
           : undefined
       }
       className={

@@ -1,4 +1,3 @@
-import { Eraser, Hand, Lasso, PenTool } from 'lucide-react'
 import {
   createContext,
   useCallback,
@@ -136,6 +135,7 @@ function loadInitialTheme(): AppTheme {
 
 export default function App() {
   const deviceType = useDeviceType()
+  const isTouchDevice = deviceType !== 'desktop'
   const editorRef = useRef<Editor | null>(null)
   const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
   const toastTimerRef = useRef<number | null>(null)
@@ -171,15 +171,10 @@ export default function App() {
   const [selectedRegion, setSelectedRegion] = useState<SelectedRegionBox | null>(
     null
   )
-  const [lassoMode, setLassoMode] = useState(false)
   const [lassoPoints, setLassoPoints] = useState<Point2D[]>([])
   const [selectedLassoPath, setSelectedLassoPath] = useState<Point2D[] | null>(
     null
   )
-  const [oneFingerPan, setOneFingerPan] = useState(
-    () => deviceType === 'ipad' || deviceType === 'phone'
-  )
-  const [activeTool, setActiveTool] = useState<string>('select')
 
   // Workspace Folders & Documents (Whiteboard or Paper)
   const [folders, setFolders] = useState<WorkspaceFolder[]>(() =>
@@ -260,12 +255,6 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (deviceType === 'ipad' || deviceType === 'phone') {
-      setOneFingerPan(true)
-    }
-  }, [deviceType])
-
-  useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme)
@@ -331,7 +320,6 @@ export default function App() {
       .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
     setSelectedCount(selected.length)
     setIsGridMode(Boolean(editor.getInstanceState().isGridMode))
-    setActiveTool(editor.getCurrentToolId())
   }, [capturePref, selectedRegion])
 
   useEffect(() => {
@@ -475,6 +463,8 @@ export default function App() {
 
       const editor = editorRef.current
       if (!editor) return
+      const currentTool = editor.getCurrentToolId()
+      const shouldUseOneFingerPan = isTouchDevice && currentTool !== 'select'
 
       if (e.pointerType === 'touch') {
         activeTouchPointersRef.current.set(e.pointerId, {
@@ -493,7 +483,7 @@ export default function App() {
         singleTouchPanRef.current = null
         lassoDrawingRef.current = null
         setLassoPoints([])
-        if (oneFingerPan || lassoMode || pinchStateRef.current) {
+        if (shouldUseOneFingerPan || pinchStateRef.current) {
           const entries = Array.from(activeTouchPointersRef.current.entries())
           const [id1, pt1] = entries[0]
           const [id2, pt2] = entries[1]
@@ -509,18 +499,36 @@ export default function App() {
         return
       }
 
-      // GoodNotes-style Freehand Lasso selection (works with Pen, Mouse, or 1 Finger)
-      if (lassoMode && e.button === 0) {
-        e.stopPropagation()
-        e.preventDefault()
+      // Auto-detect Pen vs Finger/Mouse on Select tool:
+      // Apple Pencil / stylus -> Freehand Lasso; Finger or Mouse -> Tldraw normal select
+      if (currentTool === 'select' && e.pointerType === 'pen') {
         const pt = editor.screenToPage({ x: e.clientX, y: e.clientY })
-        lassoDrawingRef.current = { pointerId: e.pointerId, pts: [pt] }
-        setLassoPoints([pt])
-        return
+        const isEditingText = Boolean(editor.getEditingShapeId())
+        const isSelectionUiHit = Boolean(
+          target.closest(
+            '.tl-selection__fg, .tl-corner-handle, .tl-edge-handle, .tl-rotate-handle, .tl-handle'
+          )
+        )
+        const selBounds = editor.getSelectionPageBounds()
+        const pad = 12 / Math.max(0.25, editor.getZoomLevel())
+        const isInsideSelection =
+          Boolean(selBounds) &&
+          pt.x >= selBounds!.x - pad &&
+          pt.x <= selBounds!.x + selBounds!.w + pad &&
+          pt.y >= selBounds!.y - pad &&
+          pt.y <= selBounds!.y + selBounds!.h + pad
+
+        if (!isEditingText && !isSelectionUiHit && !isInsideSelection) {
+          e.stopPropagation()
+          e.preventDefault()
+          lassoDrawingRef.current = { pointerId: e.pointerId, pts: [pt] }
+          setLassoPoints([pt])
+          return
+        }
       }
 
-      // iPad/Phone 1-finger canvas pan (Apple Pencil still writes/draws!)
-      if (oneFingerPan && e.pointerType === 'touch') {
+      // iPad/Phone 1-finger canvas pan while using drawing/creation tools (Pen still draws!)
+      if (shouldUseOneFingerPan && e.pointerType === 'touch') {
         e.stopPropagation()
         e.preventDefault()
         singleTouchPanRef.current = {
@@ -533,7 +541,6 @@ export default function App() {
 
       if (activeDoc.format !== 'paper' || e.button !== 0) return
 
-      const currentTool = editor.getCurrentToolId()
       if (NON_CREATION_TOOLS.has(currentTool)) return
 
       const pt = editor.screenToPage({ x: e.clientX, y: e.clientY })
@@ -545,8 +552,7 @@ export default function App() {
     },
     [
       activeDoc.format,
-      lassoMode,
-      oneFingerPan,
+      isTouchDevice,
       selectedLassoPath,
       selectedRegion,
       showPaperNotice,
@@ -666,8 +672,9 @@ export default function App() {
           }
         } else if (
           activeTouchPointersRef.current.size === 1 &&
-          oneFingerPan &&
-          !lassoMode
+          isTouchDevice &&
+          editor &&
+          editor.getCurrentToolId() !== 'select'
         ) {
           const [remainingId, remainingPt] = Array.from(
             activeTouchPointersRef.current.entries()
@@ -703,7 +710,7 @@ export default function App() {
         e.stopPropagation()
         e.preventDefault()
 
-        if (!editor || pts.length < 3) return
+        if (!editor || pts.length === 0) return
 
         const xs = pts.map((p) => p.x)
         const ys = pts.map((p) => p.y)
@@ -713,7 +720,19 @@ export default function App() {
         const maxY = Math.max(...ys)
         const w = maxX - minX
         const h = maxY - minY
-        if (w < 18 || h < 18) return
+        if (pts.length < 3 || (w < 18 && h < 18)) {
+          const hit = editor.getShapeAtPoint(pts[0], {
+            hitInside: true,
+            hitLocked: false,
+            filter: (s) => !s.meta?.isPaperTemplate && !s.meta?.isImportedPage,
+          })
+          if (hit) {
+            editor.select(hit.id)
+          } else {
+            editor.selectNone()
+          }
+          return
+        }
 
         // Find user/AI editable shapes inside the lasso loop
         const matchedIds: TLShapeId[] = []
@@ -745,7 +764,7 @@ export default function App() {
         }
       }
     },
-    [lassoMode, oneFingerPan]
+    [isTouchDevice]
   )
 
   const handleSaveSettings = useCallback((next: AISettings) => {
@@ -1205,15 +1224,6 @@ export default function App() {
     ]
   )
 
-  const handleSelectQuickTool = useCallback((toolId: 'draw' | 'eraser') => {
-    setLassoMode(false)
-    const editor = editorRef.current
-    if (editor) {
-      editor.setCurrentTool(toolId)
-      setActiveTool(toolId)
-    }
-  }, [])
-
   // Library actions
   const handleSelectDocument = useCallback(
     (docId: string) => {
@@ -1433,71 +1443,6 @@ export default function App() {
               setSelectedLassoPath(null)
             }}
           />
-
-          {/* Thumb-reachable Pen / Eraser / Freehand Lasso / 1-Finger Pan quick pill */}
-          <div
-            data-paper-ui="true"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute bottom-16 left-3 z-30 flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-sm sm:bottom-14 dark:border-slate-700/90 dark:bg-slate-900/95"
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectQuickTool('draw')}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
-                !lassoMode && activeTool === 'draw'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-              title="Pen tool"
-            >
-              <PenTool className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Pen</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectQuickTool('eraser')}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
-                !lassoMode && activeTool === 'eraser'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-              title="Eraser tool"
-            >
-              <Eraser className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Eraser</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLassoMode((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
-                lassoMode
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-              title="GoodNotes-style Freehand Lasso selection"
-            >
-              <Lasso className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Lasso</span>
-            </button>
-
-            {deviceType !== 'desktop' && (
-              <button
-                type="button"
-                onClick={() => setOneFingerPan((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
-                  oneFingerPan
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
-                title="1-Finger Canvas Pan (Apple Pencil still writes)"
-              >
-                <Hand className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">1-Finger Pan</span>
-              </button>
-            )}
-          </div>
 
           {paperToast && (
             <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-xs dark:border-indigo-700 dark:bg-slate-800/95">
