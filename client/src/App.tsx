@@ -483,7 +483,7 @@ export default function App() {
       )
 
       void handleSend(
-        `For the checkpoint "${targetMsg.checkpoint.question}", I chose: "${chosenOption.label}". Continue guiding me from here!`
+        `For the checkpoint "${targetMsg.checkpoint.question}", I chose: "${chosenOption.label}".`
       )
     },
     [activeChat.id, activeChat.messages, handleSend, isLoading]

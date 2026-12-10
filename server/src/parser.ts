@@ -88,6 +88,22 @@ export function parseAndValidateTutorJson(
       ? CheckpointSchema.safeParse(parsedJson.checkpoint)
       : null
 
+    let validCheckpoint = undefined
+    if (checkpointRes?.success) {
+      const q = checkpointRes.data.question.trim()
+      const opts = checkpointRes.data.options.filter((o) => o.label.trim().length > 0)
+      if (q.length > 0 && opts.length >= 2) {
+        validCheckpoint = {
+          question: q,
+          options: opts.map((o) => ({
+            ...o,
+            label: o.label.trim(),
+            ...(o.feedback?.trim() ? { feedback: o.feedback.trim() } : {}),
+          })),
+        }
+      }
+    }
+
     return {
       reply: parsedJson.reply.trim(),
       subject:
@@ -95,7 +111,7 @@ export function parseAndValidateTutorJson(
           ? parsedJson.subject.trim()
           : undefined,
       actions: validActions,
-      ...(checkpointRes?.success ? { checkpoint: checkpointRes.data } : {}),
+      ...(validCheckpoint ? { checkpoint: validCheckpoint } : {}),
       modelUsed,
     }
   } catch {

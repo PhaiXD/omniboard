@@ -359,7 +359,10 @@ export function TutorSidebar({
                       )}
 
                       {/* Interactive Checkpoint ("Your Turn!") */}
-                      {!isUser && msg.checkpoint && (
+                      {!isUser &&
+                        msg.checkpoint &&
+                        msg.checkpoint.question.trim().length > 0 &&
+                        msg.checkpoint.options.length >= 2 && (
                         <div className="mt-2.5 rounded-xl border border-indigo-100 bg-indigo-50/50 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/40">
                           <div className="text-xs font-semibold text-indigo-950 dark:text-indigo-200">
                             {msg.checkpoint.question}

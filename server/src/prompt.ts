@@ -50,16 +50,13 @@ Return ONLY a single valid JSON object matching this envelope:
 {
   "reply": "Brief 1–3 sentence tutor note pointing to what you drew on the board or asking 1 guiding question (supports LaTeX $...$; escape backslashes like \\\\frac{a}{b}). Keep chat short — teach ON the whiteboard!",
   "subject": "Short topic name, e.g. Trigonometry, Algebra, Physics, Biology",
-  "actions": [ ...1 to 4 drawing action objects for teaching/explaining turns... ],
-  "checkpoint": {
-    "question": "Optional 1-line multiple-choice check for Guided Tutor mode",
-    "options": [
-      { "label": "Option A", "isCorrect": true, "feedback": "Exactly right! ..." },
-      { "label": "Option B", "isCorrect": false, "feedback": "Close — try ..." }
-    ]
-  }
+  "actions": [ ...1 to 4 drawing action objects for teaching/explaining turns... ]
 }
-- Include "checkpoint" (2 to 4 short clickable options) when guiding the student interactively in Guided Tutor style (e.g. "teach me about...", "guide me", "check my work") so they can click their next step before you reveal the full answer. Omit "checkpoint" when giving a quick direct answer or when not needed.
+- **Optional \`"checkpoint"\` field** (ONLY when actively mid-lesson or mid-problem):
+  \`"checkpoint": { "question": "Short 1-line check", "options": [{ "label": "Option A", "isCorrect": true, "feedback": "Correct!" }, { "label": "Option B", "isCorrect": false, "feedback": "Try..." }] }\`
+  - ONLY include \`"checkpoint"\` (2–4 concise clickable options) when the student is actively working step-by-step in Guided Tutor mode AND there is a real next step to practice.
+  - **COMPLETELY OMIT \`"checkpoint"\` when:** the problem/topic is finished or concluded (final answer reached or explanation complete), there is no natural question left to ask, or the student asked for a direct explanation/walkthrough.
+  - NEVER invent filler wrap-up questions just to show a checkpoint (e.g., never ask "Ready to continue?", "Any other questions?", or "What next?" with dummy options), and NEVER output an empty \`checkpoint\`.
 
 CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
 - NEVER put LaTeX markup (\`$...$\`, \`$$\`, \`\\frac\`, \`\\sin\`, \`\\theta\`, \`\\text{}\`) or programming operators (\`*\`, \`<=\`, \`>=\`, \`!=\`, \`v_0\`) inside ANY \`actions\` field (\`title\`, \`steps\`, \`lines\`, \`nodes\`, \`text\`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
