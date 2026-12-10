@@ -571,6 +571,11 @@ export function installPaperModeGuards(
         return next
       }
 
+      // Never revert arrow reparenting synchronously (ArrowBindingUtil reparents bound arrows)
+      if (prev.type === 'arrow' && next.parentId !== prev.parentId) {
+        return next
+      }
+
       // Keep shapes attached to a paper page frame and clamped within page boundaries
       if (next.parentId !== prev.parentId && !frameIds.has(next.parentId)) {
         return clampShapeInsidePaper(prev, { ...next, parentId: prev.parentId })
@@ -624,10 +629,38 @@ export function installPaperModeGuards(
     }
   )
 
+  const unsubAfterCreateBinding = editor.sideEffects.registerAfterCreateHandler(
+    'binding',
+    (binding) => {
+      if (paperSystemMutationDepth > 0 || binding.type !== 'arrow') return
+      const target = editor.getShape(binding.toId)
+      if (
+        !target?.meta?.isPaperPage &&
+        !target?.meta?.isPaperTemplate &&
+        !target?.meta?.isImportedPage
+      ) {
+        return
+      }
+
+      queueMicrotask(() => {
+        runPaperSystemMutation(editor, () => {
+          if (editor.getBinding(binding.id)) {
+            editor.deleteBinding(binding.id)
+          }
+          const arrow = editor.getShape(binding.fromId)
+          if (arrow) {
+            reparentShapesIntoPaperPages(editor, [binding.fromId])
+          }
+        })
+      })
+    }
+  )
+
   return () => {
     unsubAfterCreate()
     unsubBeforeChange()
     unsubBeforeInstanceState()
     unsubBeforeDelete()
+    unsubAfterCreateBinding()
   }
 }
