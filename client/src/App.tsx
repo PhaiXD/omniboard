@@ -1,3 +1,4 @@
+import { Eraser, Hand, Lasso, PenTool } from 'lucide-react'
 import {
   createContext,
   useCallback,
@@ -14,6 +15,7 @@ import { FileLibraryView } from './components/FileLibraryView'
 import {
   PaperPageControlsOverlay,
   type PaperPageControlsOverlayProps,
+  type Point2D,
   type SelectedRegionBox,
 } from './components/PaperPageControlsOverlay'
 import { SelectionQuickBar } from './components/SelectionQuickBar'
@@ -31,6 +33,7 @@ import {
   saveChatState,
 } from './lib/chatStore'
 import type { DemoScenario } from './lib/demoScenarios'
+import { safeUUID, useDeviceType } from './lib/device'
 import {
   clearAIDrawings,
   computeCombinedBounds,
@@ -85,6 +88,8 @@ const NON_CREATION_TOOLS = new Set([
 const PaperOverlayContext = createContext<PaperPageControlsOverlayProps>({
   enabled: false,
   selectedRegion: null,
+  lassoPoints: [],
+  selectedLassoPath: null,
   importingLabel: null,
   onInsertPageAfter: () => {},
   onDeletePage: () => {},
@@ -93,6 +98,21 @@ const PaperOverlayContext = createContext<PaperPageControlsOverlayProps>({
   onImportFileAtEnd: () => {},
   onClearRegion: () => {},
 })
+
+function pointInPolygon(pt: Point2D, poly: Point2D[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x
+    const yi = poly[i].y
+    const xj = poly[j].x
+    const yj = poly[j].y
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
+}
 
 function PaperOverlayHost() {
   const ctx = useContext(PaperOverlayContext)
@@ -113,10 +133,27 @@ function loadInitialTheme(): AppTheme {
 }
 
 export default function App() {
+  const deviceType = useDeviceType()
   const editorRef = useRef<Editor | null>(null)
   const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
   const toastTimerRef = useRef<number | null>(null)
   const lastBrushRef = useRef<SelectedRegionBox | null>(null)
+  const activeTouchPointersRef = useRef<Map<number, Point2D>>(new Map())
+  const singleTouchPanRef = useRef<{
+    pointerId: number
+    lastX: number
+    lastY: number
+  } | null>(null)
+  const pinchStateRef = useRef<{
+    p1Id: number
+    p2Id: number
+    prevMid: Point2D
+    prevDist: number
+  } | null>(null)
+  const lassoDrawingRef = useRef<{
+    pointerId: number
+    pts: Point2D[]
+  } | null>(null)
 
   const [editorReady, setEditorReady] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
@@ -124,12 +161,23 @@ export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => loadInitialTheme())
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === 'undefined' || window.innerWidth >= 768
+  )
   const [paperToast, setPaperToast] = useState<string | null>(null)
   const [paperImportLabel, setPaperImportLabel] = useState<string | null>(null)
   const [selectedRegion, setSelectedRegion] = useState<SelectedRegionBox | null>(
     null
   )
+  const [lassoMode, setLassoMode] = useState(false)
+  const [lassoPoints, setLassoPoints] = useState<Point2D[]>([])
+  const [selectedLassoPath, setSelectedLassoPath] = useState<Point2D[] | null>(
+    null
+  )
+  const [oneFingerPan, setOneFingerPan] = useState(
+    () => deviceType === 'ipad' || deviceType === 'phone'
+  )
+  const [activeTool, setActiveTool] = useState<string>('select')
 
   // Workspace Folders & Documents (Whiteboard or Paper)
   const [folders, setFolders] = useState<WorkspaceFolder[]>(() =>
@@ -167,6 +215,53 @@ export default function App() {
   const [isGridMode, setIsGridMode] = useState(false)
   const [lastAIShapeIds, setLastAIShapeIds] = useState<TLShapeId[]>([])
   const [isLoading, setIsLoading] = useState(false)
+
+  // Keep iPad/phone Safari viewport height synced with visualViewport (prevents keyboard/address-bar clipping)
+  useEffect(() => {
+    const syncViewportHeight = () => {
+      const h = window.visualViewport?.height ?? window.innerHeight
+      document.documentElement.style.setProperty('--app-height', `${h}px`)
+    }
+    syncViewportHeight()
+    window.addEventListener('resize', syncViewportHeight)
+    window.visualViewport?.addEventListener('resize', syncViewportHeight)
+    window.visualViewport?.addEventListener('scroll', syncViewportHeight)
+    return () => {
+      window.removeEventListener('resize', syncViewportHeight)
+      window.visualViewport?.removeEventListener('resize', syncViewportHeight)
+      window.visualViewport?.removeEventListener('scroll', syncViewportHeight)
+    }
+  }, [])
+
+  // Clear tracked touch pointers if a touch ends or cancels outside the canvas container
+  useEffect(() => {
+    const clearTouchPointer = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      activeTouchPointersRef.current.delete(e.pointerId)
+      if (singleTouchPanRef.current?.pointerId === e.pointerId) {
+        singleTouchPanRef.current = null
+      }
+      if (
+        pinchStateRef.current &&
+        (pinchStateRef.current.p1Id === e.pointerId ||
+          pinchStateRef.current.p2Id === e.pointerId)
+      ) {
+        pinchStateRef.current = null
+      }
+    }
+    window.addEventListener('pointerup', clearTouchPointer)
+    window.addEventListener('pointercancel', clearTouchPointer)
+    return () => {
+      window.removeEventListener('pointerup', clearTouchPointer)
+      window.removeEventListener('pointercancel', clearTouchPointer)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (deviceType === 'ipad' || deviceType === 'phone') {
+      setOneFingerPan(true)
+    }
+  }, [deviceType])
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -234,6 +329,7 @@ export default function App() {
       .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
     setSelectedCount(selected.length)
     setIsGridMode(Boolean(editor.getInstanceState().isGridMode))
+    setActiveTool(editor.getCurrentToolId())
   }, [capturePref, selectedRegion])
 
   useEffect(() => {
@@ -274,8 +370,10 @@ export default function App() {
             .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
           if (selected.length === 0) {
             setSelectedRegion(finishedRegion)
+            setSelectedLassoPath(null)
           } else {
             setSelectedRegion(null)
+            setSelectedLassoPath(null)
           }
         } else {
           const selected = editor
@@ -283,6 +381,7 @@ export default function App() {
             .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
           if (selected.length > 0) {
             setSelectedRegion(null)
+            setSelectedLassoPath(null)
           }
         }
         syncBoardStatus()
@@ -298,13 +397,16 @@ export default function App() {
   }, [editorReady, syncBoardStatus])
 
   useEffect(() => {
-    if (!selectedRegion) return
+    if (!selectedRegion && !selectedLassoPath) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedRegion(null)
+      if (e.key === 'Escape') {
+        setSelectedRegion(null)
+        setSelectedLassoPath(null)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedRegion])
+  }, [selectedRegion, selectedLassoPath])
 
   // Install Paper Mode guards so user ink & shapes stay strictly inside Paper pages
   useEffect(() => {
@@ -369,13 +471,65 @@ export default function App() {
         )
       if (!isCanvasHit) return
 
-      if (selectedRegion) {
-        setSelectedRegion(null)
+      const editor = editorRef.current
+      if (!editor) return
+
+      if (e.pointerType === 'touch') {
+        activeTouchPointersRef.current.set(e.pointerId, {
+          x: e.clientX,
+          y: e.clientY,
+        })
       }
 
-      if (activeDoc.format !== 'paper') return
-      const editor = editorRef.current
-      if (!editor || e.button !== 0) return
+      if (selectedRegion || selectedLassoPath) {
+        setSelectedRegion(null)
+        setSelectedLassoPath(null)
+      }
+
+      // 2+ fingers -> cancel 1-finger pan or lasso; handle pinch-zoom ourselves when intercepting touch, else let Tldraw handle it
+      if (e.pointerType === 'touch' && activeTouchPointersRef.current.size >= 2) {
+        singleTouchPanRef.current = null
+        lassoDrawingRef.current = null
+        setLassoPoints([])
+        if (oneFingerPan || lassoMode || pinchStateRef.current) {
+          const entries = Array.from(activeTouchPointersRef.current.entries())
+          const [id1, pt1] = entries[0]
+          const [id2, pt2] = entries[1]
+          pinchStateRef.current = {
+            p1Id: id1,
+            p2Id: id2,
+            prevMid: { x: (pt1.x + pt2.x) / 2, y: (pt1.y + pt2.y) / 2 },
+            prevDist: Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y),
+          }
+          e.stopPropagation()
+          e.preventDefault()
+        }
+        return
+      }
+
+      // GoodNotes-style Freehand Lasso selection (works with Pen, Mouse, or 1 Finger)
+      if (lassoMode && e.button === 0) {
+        e.stopPropagation()
+        e.preventDefault()
+        const pt = editor.screenToPage({ x: e.clientX, y: e.clientY })
+        lassoDrawingRef.current = { pointerId: e.pointerId, pts: [pt] }
+        setLassoPoints([pt])
+        return
+      }
+
+      // iPad/Phone 1-finger canvas pan (Apple Pencil still writes/draws!)
+      if (oneFingerPan && e.pointerType === 'touch') {
+        e.stopPropagation()
+        e.preventDefault()
+        singleTouchPanRef.current = {
+          pointerId: e.pointerId,
+          lastX: e.clientX,
+          lastY: e.clientY,
+        }
+        return
+      }
+
+      if (activeDoc.format !== 'paper' || e.button !== 0) return
 
       const currentTool = editor.getCurrentToolId()
       if (NON_CREATION_TOOLS.has(currentTool)) return
@@ -387,7 +541,209 @@ export default function App() {
         showPaperNotice('Write or draw inside a paper page.')
       }
     },
-    [activeDoc.format, selectedRegion, showPaperNotice]
+    [
+      activeDoc.format,
+      lassoMode,
+      oneFingerPan,
+      selectedLassoPath,
+      selectedRegion,
+      showPaperNotice,
+    ]
+  )
+
+  const handleCanvasPointerMoveCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const editor = editorRef.current
+      if (!editor) return
+
+      if (e.pointerType === 'touch') {
+        if (activeTouchPointersRef.current.has(e.pointerId)) {
+          activeTouchPointersRef.current.set(e.pointerId, {
+            x: e.clientX,
+            y: e.clientY,
+          })
+        }
+        if (pinchStateRef.current) {
+          const pinch = pinchStateRef.current
+          const pt1 = activeTouchPointersRef.current.get(pinch.p1Id)
+          const pt2 = activeTouchPointersRef.current.get(pinch.p2Id)
+          if (pt1 && pt2) {
+            const currMid: Point2D = {
+              x: (pt1.x + pt2.x) / 2,
+              y: (pt1.y + pt2.y) / 2,
+            }
+            const currDist = Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y)
+            const scaleFactor =
+              pinch.prevDist > 10 && currDist > 10
+                ? currDist / pinch.prevDist
+                : 1
+            const cam = editor.getCamera()
+            const vp = editor.getViewportScreenBounds()
+            const nextZ = Math.min(8, Math.max(0.1, cam.z * scaleFactor))
+            const pageX = (pinch.prevMid.x - vp.x) / cam.z - cam.x
+            const pageY = (pinch.prevMid.y - vp.y) / cam.z - cam.y
+            const nextX = (currMid.x - vp.x) / nextZ - pageX
+            const nextY = (currMid.y - vp.y) / nextZ - pageY
+            editor.setCamera({ x: nextX, y: nextY, z: nextZ })
+            pinch.prevMid = currMid
+            pinch.prevDist = currDist
+          }
+          e.stopPropagation()
+          e.preventDefault()
+          return
+        }
+        if (activeTouchPointersRef.current.size >= 2) {
+          singleTouchPanRef.current = null
+          if (lassoDrawingRef.current) {
+            lassoDrawingRef.current = null
+            setLassoPoints([])
+          }
+          return
+        }
+      }
+
+      if (
+        lassoDrawingRef.current &&
+        lassoDrawingRef.current.pointerId === e.pointerId
+      ) {
+        e.stopPropagation()
+        e.preventDefault()
+        const pt = editor.screenToPage({ x: e.clientX, y: e.clientY })
+        const pts = lassoDrawingRef.current.pts
+        const last = pts[pts.length - 1]
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 4) {
+          pts.push(pt)
+          setLassoPoints([...pts])
+        }
+        return
+      }
+
+      if (
+        singleTouchPanRef.current &&
+        singleTouchPanRef.current.pointerId === e.pointerId
+      ) {
+        e.stopPropagation()
+        e.preventDefault()
+        const dx = e.clientX - singleTouchPanRef.current.lastX
+        const dy = e.clientY - singleTouchPanRef.current.lastY
+        singleTouchPanRef.current.lastX = e.clientX
+        singleTouchPanRef.current.lastY = e.clientY
+        const cam = editor.getCamera()
+        editor.setCamera({
+          x: cam.x + dx / cam.z,
+          y: cam.y + dy / cam.z,
+          z: cam.z,
+        })
+      }
+    },
+    []
+  )
+
+  const finishCanvasPointerCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const editor = editorRef.current
+      if (e.pointerType === 'touch') {
+        activeTouchPointersRef.current.delete(e.pointerId)
+      }
+
+      if (
+        pinchStateRef.current &&
+        (e.pointerId === pinchStateRef.current.p1Id ||
+          e.pointerId === pinchStateRef.current.p2Id)
+      ) {
+        pinchStateRef.current = null
+        if (activeTouchPointersRef.current.size >= 2) {
+          const entries = Array.from(activeTouchPointersRef.current.entries())
+          const [id1, pt1] = entries[0]
+          const [id2, pt2] = entries[1]
+          pinchStateRef.current = {
+            p1Id: id1,
+            p2Id: id2,
+            prevMid: { x: (pt1.x + pt2.x) / 2, y: (pt1.y + pt2.y) / 2 },
+            prevDist: Math.hypot(pt2.x - pt1.x, pt2.y - pt1.y),
+          }
+        } else if (
+          activeTouchPointersRef.current.size === 1 &&
+          oneFingerPan &&
+          !lassoMode
+        ) {
+          const [remainingId, remainingPt] = Array.from(
+            activeTouchPointersRef.current.entries()
+          )[0]
+          singleTouchPanRef.current = {
+            pointerId: remainingId,
+            lastX: remainingPt.x,
+            lastY: remainingPt.y,
+          }
+        }
+        e.stopPropagation()
+        e.preventDefault()
+        return
+      }
+
+      if (
+        singleTouchPanRef.current &&
+        singleTouchPanRef.current.pointerId === e.pointerId
+      ) {
+        singleTouchPanRef.current = null
+        e.stopPropagation()
+        e.preventDefault()
+        return
+      }
+
+      if (
+        lassoDrawingRef.current &&
+        lassoDrawingRef.current.pointerId === e.pointerId
+      ) {
+        const pts = lassoDrawingRef.current.pts
+        lassoDrawingRef.current = null
+        setLassoPoints([])
+        e.stopPropagation()
+        e.preventDefault()
+
+        if (!editor || pts.length < 3) return
+
+        const xs = pts.map((p) => p.x)
+        const ys = pts.map((p) => p.y)
+        const minX = Math.min(...xs)
+        const maxX = Math.max(...xs)
+        const minY = Math.min(...ys)
+        const maxY = Math.max(...ys)
+        const w = maxX - minX
+        const h = maxY - minY
+        if (w < 18 || h < 18) return
+
+        // Find user/AI editable shapes inside the lasso loop
+        const matchedIds: TLShapeId[] = []
+        for (const id of editor.getCurrentPageShapeIds()) {
+          const s = editor.getShape(id)
+          if (!s || s.meta?.isPaperTemplate || s.meta?.isImportedPage) continue
+          const b = editor.getShapePageBounds(id)
+          if (!b) continue
+          const testPts: Point2D[] = [
+            { x: b.x + b.w / 2, y: b.y + b.h / 2 },
+            { x: b.x, y: b.y },
+            { x: b.x + b.w, y: b.y },
+            { x: b.x, y: b.y + b.h },
+            { x: b.x + b.w, y: b.y + b.h },
+          ]
+          if (testPts.some((tp) => pointInPolygon(tp, pts))) {
+            matchedIds.push(id)
+          }
+        }
+
+        if (matchedIds.length > 0) {
+          editor.select(...matchedIds)
+          setSelectedRegion(null)
+          setSelectedLassoPath(null)
+        } else {
+          editor.selectNone()
+          setSelectedRegion({ x: minX, y: minY, w, h })
+          setSelectedLassoPath(pts)
+        }
+      }
+    },
+    [lassoMode, oneFingerPan]
   )
 
   const handleSaveSettings = useCallback((next: AISettings) => {
@@ -464,7 +820,7 @@ export default function App() {
           regionForCapture
         )
         const userMsg: ChatMessage = {
-          id: crypto.randomUUID(),
+          id: safeUUID(),
           role: 'user',
           text,
           captureMode: snapshot.captureMode,
@@ -479,6 +835,7 @@ export default function App() {
 
         resolvedChatId = appendMessageToChat(resolvedChatId, userMsg, text)
         setSelectedRegion(null)
+        setSelectedLassoPath(null)
 
         const isOpenAI = aiSettings.provider === 'openai'
         const response = await sendTutorMessage({
@@ -491,7 +848,7 @@ export default function App() {
           board: snapshot,
         })
 
-        const turnId = crypto.randomUUID()
+        const turnId = safeUUID()
         const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions || [],
@@ -535,7 +892,7 @@ export default function App() {
         }
 
         appendMessageToChat(resolvedChatId, {
-          id: crypto.randomUUID(),
+          id: safeUUID(),
           role: 'assistant',
           text: errorText,
           error: true,
@@ -570,7 +927,7 @@ export default function App() {
         )
       } catch (err) {
         appendMessageToChat(activeChat?.id ?? null, {
-          id: crypto.randomUUID(),
+          id: safeUUID(),
           role: 'assistant',
           text:
             err instanceof Error
@@ -627,7 +984,7 @@ export default function App() {
       let resolvedChatId: string | null = activeChat?.id ?? null
       try {
         const userMsg: ChatMessage = {
-          id: crypto.randomUUID(),
+          id: safeUUID(),
           role: 'user',
           text: scenario.prompt,
           captureMode: 'demo',
@@ -639,7 +996,7 @@ export default function App() {
         )
 
         const response = scenario.buildResponse(editor)
-        const turnId = crypto.randomUUID()
+        const turnId = safeUUID()
         const { createdIds, drawnActionsCount } = await executeDrawActions(
           editor,
           response.actions,
@@ -818,18 +1175,25 @@ export default function App() {
     () => ({
       enabled: editorReady && activeDoc.format === 'paper',
       selectedRegion,
+      lassoPoints,
+      selectedLassoPath,
       importingLabel: paperImportLabel,
       onInsertPageAfter: handleInsertPaperPageAfter,
       onDeletePage: handleDeletePaperPage,
       onMovePage: handleMovePaperPage,
       onAddPageAtEnd: handleAddPaperPage,
       onImportFileAtEnd: handleAppendImportedFileToPaper,
-      onClearRegion: () => setSelectedRegion(null),
+      onClearRegion: () => {
+        setSelectedRegion(null)
+        setSelectedLassoPath(null)
+      },
     }),
     [
       editorReady,
       activeDoc.format,
       selectedRegion,
+      lassoPoints,
+      selectedLassoPath,
       paperImportLabel,
       handleInsertPaperPageAfter,
       handleDeletePaperPage,
@@ -838,6 +1202,15 @@ export default function App() {
       handleAppendImportedFileToPaper,
     ]
   )
+
+  const handleSelectQuickTool = useCallback((toolId: 'draw' | 'eraser') => {
+    setLassoMode(false)
+    const editor = editorRef.current
+    if (editor) {
+      editor.setCurrentTool(toolId)
+      setActiveTool(toolId)
+    }
+  }, [])
 
   // Library actions
   const handleSelectDocument = useCallback(
@@ -1008,7 +1381,7 @@ export default function App() {
   )
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
+    <div className="flex h-full w-screen flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
       <TopBar
         health={health}
         aiSettings={aiSettings}
@@ -1032,6 +1405,9 @@ export default function App() {
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           onPointerDownCapture={handleCanvasPointerDownCapture}
+          onPointerMoveCapture={handleCanvasPointerMoveCapture}
+          onPointerUpCapture={finishCanvasPointerCapture}
+          onPointerCancelCapture={finishCanvasPointerCapture}
           className={`relative isolate z-0 h-full min-w-0 flex-1 ${
             activeDoc.format === 'paper' ? 'omniboard-paper-mode' : ''
           }`}
@@ -1050,8 +1426,76 @@ export default function App() {
             hasRegionSelection={Boolean(selectedRegion)}
             isLoading={isLoading}
             onQuickAction={handleSend}
-            onClearRegion={() => setSelectedRegion(null)}
+            onClearRegion={() => {
+              setSelectedRegion(null)
+              setSelectedLassoPath(null)
+            }}
           />
+
+          {/* Thumb-reachable Pen / Eraser / Freehand Lasso / 1-Finger Pan quick pill */}
+          <div
+            data-paper-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute bottom-16 left-3 z-30 flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-sm sm:bottom-14 dark:border-slate-700/90 dark:bg-slate-900/95"
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectQuickTool('draw')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
+                !lassoMode && activeTool === 'draw'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title="Pen tool"
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Pen</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectQuickTool('eraser')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
+                !lassoMode && activeTool === 'eraser'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title="Eraser tool"
+            >
+              <Eraser className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Eraser</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLassoMode((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
+                lassoMode
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title="GoodNotes-style Freehand Lasso selection"
+            >
+              <Lasso className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Lasso</span>
+            </button>
+
+            {deviceType !== 'desktop' && (
+              <button
+                type="button"
+                onClick={() => setOneFingerPan((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
+                  oneFingerPan
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+                title="1-Finger Canvas Pan (Apple Pencil still writes)"
+              >
+                <Hand className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">1-Finger Pan</span>
+              </button>
+            )}
+          </div>
 
           {paperToast && (
             <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-xs dark:border-indigo-700 dark:bg-slate-800/95">

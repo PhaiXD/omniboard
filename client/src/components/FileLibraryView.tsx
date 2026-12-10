@@ -666,19 +666,10 @@ export function FileLibraryView({
               <button
                 type="button"
                 onClick={() => openNewDocCreator('whiteboard')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
               >
                 <Plus className="h-3.5 w-3.5" />
-                New Whiteboard
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openNewDocCreator('paper')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/70"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                New Paper
+                New File
               </button>
 
               <button

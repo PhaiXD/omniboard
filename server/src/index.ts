@@ -180,9 +180,29 @@ app.post('/api/tutor', async (req, res) => {
   }
 })
 
+// DirectAdmin / single-app production static serving
+const staticCandidates = [
+  path.resolve(process.cwd(), '../client/dist'),
+  path.resolve(process.cwd(), 'client/dist'),
+  path.resolve(process.cwd(), 'public'),
+]
+const staticDir = staticCandidates.find((dir) =>
+  fs.existsSync(path.join(dir, 'index.html'))
+)
+if (staticDir) {
+  app.use(express.static(staticDir))
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      next()
+      return
+    }
+    res.sendFile(path.join(staticDir, 'index.html'))
+  })
+}
+
 app.listen(port, () => {
   const providers = getProviderEnvInfo()
   console.log(
-    `[OmniBoard Server] Listening on http://localhost:${port} (Gemini .env: ${providers.gemini.hasEnvKey}, OpenAI .env: ${providers.openai.hasEnvKey})`
+    `[OmniBoard Server] Listening on http://localhost:${port} (Gemini .env: ${providers.gemini.hasEnvKey}, OpenAI .env: ${providers.openai.hasEnvKey}${staticDir ? `, serving UI from ${staticDir}` : ''})`
   )
 })

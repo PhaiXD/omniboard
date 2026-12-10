@@ -6,7 +6,7 @@ import {
   type TLShapeId,
 } from 'tldraw'
 import type { PaperStyle } from '../types/protocol'
-import { focusBounds } from './drawEngine'
+import { focusBounds } from './camera'
 
 export const PAPER_PAGE_W = 794
 export const PAPER_PAGE_H = 1123

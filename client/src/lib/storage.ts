@@ -4,6 +4,7 @@ import type {
   WorkspaceDocument,
   WorkspaceFolder,
 } from '../types/protocol'
+import { safeUUID } from './device'
 
 export interface WorkspaceStorageAdapter {
   readonly storageType: 'local' | 'google-drive'
@@ -130,7 +131,7 @@ export function createFolderRecord(
   color?: string
 ): WorkspaceFolder {
   return {
-    id: `folder-${crypto.randomUUID().slice(0, 8)}`,
+    id: `folder-${safeUUID().slice(0, 8)}`,
     name: name.trim() || 'Untitled Folder',
     color: color || FOLDER_COLORS[Math.floor(Math.random() * FOLDER_COLORS.length)],
     parentId,
@@ -148,7 +149,7 @@ export function createDocumentRecord(opts: {
 }): WorkspaceDocument {
   const now = Date.now()
   return {
-    id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+    id: `doc-${safeUUID().slice(0, 8)}`,
     title: opts.title.trim() || (opts.format === 'paper' ? 'Untitled Notebook' : 'Untitled Whiteboard'),
     folderId: opts.folderId,
     format: opts.format,

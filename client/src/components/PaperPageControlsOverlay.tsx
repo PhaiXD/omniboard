@@ -19,9 +19,16 @@ export interface SelectedRegionBox {
   h: number
 }
 
+export interface Point2D {
+  x: number
+  y: number
+}
+
 export interface PaperPageControlsOverlayProps {
   enabled: boolean
   selectedRegion: SelectedRegionBox | null
+  lassoPoints: Point2D[]
+  selectedLassoPath: Point2D[] | null
   importingLabel?: string | null
   onInsertPageAfter: (pageNumber: number) => void
   onDeletePage: (pageNumber: number) => void
@@ -43,11 +50,20 @@ interface ProjectedPageBar {
 interface ProjectedOverlayState {
   pages: ProjectedPageBar[]
   regionRect: { left: number; top: number; width: number; height: number } | null
+  projectedLassoPts: Point2D[]
+  projectedSelectedLasso: Point2D[] | null
+  lassoClosePos: Point2D | null
+}
+
+function toSvgPoints(pts: Point2D[]): string {
+  return pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
 }
 
 export function PaperPageControlsOverlay({
   enabled,
   selectedRegion,
+  lassoPoints,
+  selectedLassoPath,
   importingLabel,
   onInsertPageAfter,
   onDeletePage,
@@ -59,7 +75,13 @@ export function PaperPageControlsOverlay({
   const editor = useEditor()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const { pages, regionRect } = useValue<ProjectedOverlayState>(
+  const {
+    pages,
+    regionRect,
+    projectedLassoPts,
+    projectedSelectedLasso,
+    lassoClosePos,
+  } = useValue<ProjectedOverlayState>(
     'omniboard-paper-and-region-overlay',
     () => {
       editor.getCamera()
@@ -90,7 +112,7 @@ export function PaperPageControlsOverlay({
         : []
 
       let projectedRegion: ProjectedOverlayState['regionRect'] = null
-      if (selectedRegion) {
+      if (selectedRegion && !selectedLassoPath) {
         const tl = editor.pageToViewport({
           x: selectedRegion.x,
           y: selectedRegion.y,
@@ -107,12 +129,44 @@ export function PaperPageControlsOverlay({
         }
       }
 
-      return { pages: projectedPages, regionRect: projectedRegion }
+      const projectedLasso =
+        lassoPoints.length > 0
+          ? lassoPoints.map((pt) => {
+              const v = editor.pageToViewport(pt)
+              return { x: v.x, y: v.y }
+            })
+          : []
+
+      let projectedClosed: Point2D[] | null = null
+      let closeBtn: Point2D | null = null
+      if (selectedLassoPath && selectedLassoPath.length >= 3) {
+        projectedClosed = selectedLassoPath.map((pt) => {
+          const v = editor.pageToViewport(pt)
+          return { x: v.x, y: v.y }
+        })
+        const maxX = Math.max(...projectedClosed.map((p) => p.x))
+        const minY = Math.min(...projectedClosed.map((p) => p.y))
+        closeBtn = { x: maxX, y: minY }
+      }
+
+      return {
+        pages: projectedPages,
+        regionRect: projectedRegion,
+        projectedLassoPts: projectedLasso,
+        projectedSelectedLasso: projectedClosed,
+        lassoClosePos: closeBtn,
+      }
     },
-    [editor, enabled, selectedRegion]
+    [editor, enabled, selectedRegion, lassoPoints, selectedLassoPath]
   )
 
-  if ((!enabled || pages.length === 0) && !regionRect) return null
+  const hasAnyOverlay =
+    (enabled && pages.length > 0) ||
+    Boolean(regionRect) ||
+    projectedLassoPts.length > 0 ||
+    Boolean(projectedSelectedLasso)
+
+  if (!hasAnyOverlay) return null
 
   const totalPages = pages.length
   const lastPage = pages[pages.length - 1]
@@ -125,7 +179,50 @@ export function PaperPageControlsOverlay({
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={{ zIndex: 120 }}
     >
-      {/* Selected Area Highlight (for marquee drag over PDFs or blank areas) */}
+      {/* GoodNotes-style Freehand Lasso SVG Layer */}
+      {(projectedLassoPts.length > 1 || projectedSelectedLasso) && (
+        <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
+          {projectedLassoPts.length > 1 && (
+            <polygon
+              points={toSvgPoints(projectedLassoPts)}
+              fill="rgba(99, 102, 241, 0.14)"
+              stroke="#4f46e5"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              strokeLinejoin="round"
+            />
+          )}
+          {projectedSelectedLasso && (
+            <polygon
+              points={toSvgPoints(projectedSelectedLasso)}
+              fill="rgba(99, 102, 241, 0.12)"
+              stroke="#4f46e5"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+      )}
+
+      {projectedSelectedLasso && lassoClosePos && (
+        <button
+          type="button"
+          data-paper-ui="true"
+          style={{
+            left: `${lassoClosePos.x - 10}px`,
+            top: `${Math.max(6, lassoClosePos.y - 10)}px`,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onClearRegion}
+          className="pointer-events-auto absolute flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm transition hover:bg-indigo-700"
+          title="Clear lasso selection"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
+
+      {/* Rectangular Marquee Region Highlight Fallback */}
       {regionRect && (
         <div
           data-paper-ui="true"

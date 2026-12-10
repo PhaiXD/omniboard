@@ -546,7 +546,7 @@ export function TutorSidebar({
           </div>
 
           {/* Capture Context & Input Composer */}
-          <div className="border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="border-t border-slate-200 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
                 {CAPTURE_OPTIONS.map((opt) => (

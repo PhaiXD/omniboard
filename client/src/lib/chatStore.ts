@@ -1,4 +1,5 @@
 import type { ChatSession } from '../types/protocol'
+import { safeUUID } from './device'
 
 const CHATS_KEY = 'omniboard_chats_v1'
 const ACTIVE_CHAT_KEY = 'omniboard_active_chat_v1'
@@ -6,7 +7,7 @@ const ACTIVE_CHAT_KEY = 'omniboard_active_chat_v1'
 export function createChatSession(title = 'New Chat'): ChatSession {
   const now = Date.now()
   return {
-    id: `chat-${crypto.randomUUID().slice(0, 8)}`,
+    id: `chat-${safeUUID().slice(0, 8)}`,
     title,
     messages: [],
     createdAt: now,
