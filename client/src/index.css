@@ -58,7 +58,5 @@ body,
 }
 
 .omniboard-paper-mode .tl-frame-heading {
-  font-size: 11px;
-  font-weight: 600;
-  opacity: 0.72;
+  display: none !important;
 }

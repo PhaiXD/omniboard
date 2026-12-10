@@ -10,7 +10,18 @@ import { focusBounds } from './drawEngine'
 
 export const PAPER_PAGE_W = 794
 export const PAPER_PAGE_H = 1123
-export const PAPER_PAGE_GAP = 56
+export const PAPER_PAGE_GAP = 68
+
+let paperSystemMutationDepth = 0
+
+function runPaperSystemMutation(editor: Editor, fn: () => void): void {
+  paperSystemMutationDepth++
+  try {
+    editor.run(fn, { history: 'ignore', ignoreShapeLock: true })
+  } finally {
+    paperSystemMutationDepth--
+  }
+}
 
 export function getPaperPageOriginY(pageNumber: number): number {
   return (Math.max(1, pageNumber) - 1) * (PAPER_PAGE_H + PAPER_PAGE_GAP)
@@ -61,12 +72,14 @@ function buildPaperFrameAndLines(
   const y0 = getPaperPageOriginY(pageNumber)
   const frameId = createShapeId()
 
+  // Keep frame unlocked so Tldraw's isShapeOrAncestorLocked never blocks drawing inside it;
+  // installPaperModeGuards prevents moving, resizing, selecting, or deleting the frame.
   editor.createShape({
     id: frameId,
     type: 'frame',
     x: 0,
     y: y0,
-    isLocked: true,
+    isLocked: false,
     meta: {
       isPaperTemplate: true,
       isPaperPage: true,
@@ -200,7 +213,6 @@ export function reparentShapesIntoPaperPages(
       findContainingPaperFrame(editor, { x: shape.x, y: shape.y }, 24)
 
     if (!target) {
-      // Snap to nearest vertical page frame if close
       target = frames.reduce((best, cand) => {
         const bestDist = Math.abs(cy - (best.y + best.props.h / 2))
         const candDist = Math.abs(cy - (cand.y + cand.props.h / 2))
@@ -217,14 +229,11 @@ export function reparentShapesIntoPaperPages(
 
   if (grouped.size === 0) return
 
-  editor.run(
-    () => {
-      for (const [frameId, ids] of grouped.entries()) {
-        editor.reparentShapes(ids, frameId)
-      }
-    },
-    { history: 'ignore', ignoreShapeLock: true }
-  )
+  runPaperSystemMutation(editor, () => {
+    for (const [frameId, ids] of grouped.entries()) {
+      editor.reparentShapes(ids, frameId)
+    }
+  })
 }
 
 export function ensurePaperPages(
@@ -244,13 +253,24 @@ export function ensurePaperPages(
       Boolean(editor.getShape(id)?.meta?.isPaperTemplate)
     )
     if (legacyIds.length > 0) {
-      editor.run(
-        () => {
-          editor.deleteShapes(legacyIds)
-        },
-        { history: 'ignore', ignoreShapeLock: true }
-      )
+      runPaperSystemMutation(editor, () => {
+        editor.deleteShapes(legacyIds)
+      })
     }
+  }
+
+  // Heal previously saved paper frames that had isLocked: true (which blocks child drawing)
+  const lockedFrames = getPaperFrames(editor).filter((f) => f.isLocked)
+  if (lockedFrames.length > 0) {
+    runPaperSystemMutation(editor, () => {
+      editor.updateShapes(
+        lockedFrames.map((f) => ({
+          id: f.id,
+          type: 'frame' as const,
+          isLocked: false,
+        }))
+      )
+    })
   }
 
   const existingPages = new Set<number>()
@@ -262,20 +282,17 @@ export function ensurePaperPages(
   }
 
   const targetCount = Math.max(1, pageCount)
-  editor.run(
-    () => {
-      for (let p = 1; p <= targetCount; p++) {
-        if (!existingPages.has(p)) {
-          const frame = buildPaperFrameAndLines(editor, p, paperStyle)
-          createdFrameIds.push(frame.id)
-        }
+  runPaperSystemMutation(editor, () => {
+    for (let p = 1; p <= targetCount; p++) {
+      if (!existingPages.has(p)) {
+        const frame = buildPaperFrameAndLines(editor, p, paperStyle)
+        createdFrameIds.push(frame.id)
       }
-      if (createdFrameIds.length > 0) {
-        editor.sendToBack(createdFrameIds)
-      }
-    },
-    { history: 'ignore', ignoreShapeLock: true }
-  )
+    }
+    if (createdFrameIds.length > 0) {
+      editor.sendToBack(createdFrameIds)
+    }
+  })
 
   // Reparent any orphaned content shapes into matching paper page frames
   const nonTemplateIds = [...editor.getCurrentPageShapeIds()].filter((id) => {
@@ -307,6 +324,141 @@ export function addNextPaperPage(
   )
 }
 
+function renumberFramesAndChildren(
+  editor: Editor,
+  orderedFrames: TLFrameShape[]
+): void {
+  const updates: Array<Parameters<Editor['updateShapes']>[0][number]> = []
+
+  for (let i = 0; i < orderedFrames.length; i++) {
+    const frame = orderedFrames[i]
+    const pageNumber = i + 1
+    const y0 = getPaperPageOriginY(pageNumber)
+    updates.push({
+      id: frame.id,
+      type: 'frame',
+      isLocked: false,
+      x: 0,
+      y: y0,
+      props: {
+        name: `Page ${pageNumber}`,
+      },
+      meta: {
+        ...frame.meta,
+        pageNumber,
+      },
+    })
+
+    const childIds = editor.getSortedChildIdsForParent(frame.id)
+    for (const cid of childIds) {
+      const child = editor.getShape(cid)
+      if (!child) continue
+      if (child.meta?.isPaperTemplate || child.meta?.isImportedPage) {
+        updates.push({
+          id: child.id,
+          type: child.type,
+          meta: {
+            ...child.meta,
+            pageNumber,
+          },
+        })
+      }
+    }
+  }
+
+  if (updates.length > 0) {
+    editor.updateShapes(updates)
+  }
+}
+
+export function insertPaperPageAfter(
+  editor: Editor,
+  afterPageNumber: number,
+  paperStyle: PaperStyle = 'ruled'
+): number {
+  const frames = getPaperFrames(editor)
+  const newPageNum = Math.min(
+    frames.length + 1,
+    Math.max(1, afterPageNumber + 1)
+  )
+
+  let newFrameId: TLShapeId | null = null
+  let totalPages = frames.length
+
+  runPaperSystemMutation(editor, () => {
+    const before = frames.filter((_, idx) => idx + 1 <= afterPageNumber)
+    const after = frames.filter((_, idx) => idx + 1 > afterPageNumber)
+
+    // Create new frame initially at target Y slot
+    const newFrame = buildPaperFrameAndLines(editor, newPageNum, paperStyle)
+    newFrameId = newFrame.id
+
+    const ordered = [...before, newFrame, ...after]
+    renumberFramesAndChildren(editor, ordered)
+    editor.sendToBack(ordered.map((f) => f.id))
+    totalPages = ordered.length
+  })
+
+  if (newFrameId) {
+    const created = editor.getShape(newFrameId)
+    if (created) {
+      focusBounds(
+        editor,
+        {
+          x: 0,
+          y: created.y,
+          w: PAPER_PAGE_W,
+          h: Math.min(PAPER_PAGE_H, 740),
+        },
+        360
+      )
+    }
+  }
+
+  return totalPages
+}
+
+export function deletePaperPage(editor: Editor, pageNumber: number): number {
+  const frames = getPaperFrames(editor)
+  if (frames.length <= 1) return frames.length
+
+  const targetIdx = frames.findIndex((f, idx) => {
+    const num =
+      typeof f.meta?.pageNumber === 'number' ? f.meta.pageNumber : idx + 1
+    return num === pageNumber
+  })
+  const removeIdx = targetIdx >= 0 ? targetIdx : frames.length - 1
+  const targetFrame = frames[removeIdx]
+  if (!targetFrame) return frames.length
+
+  let remainingCount = frames.length - 1
+
+  runPaperSystemMutation(editor, () => {
+    editor.deleteShapes([targetFrame.id])
+    const remaining = getPaperFrames(editor)
+    renumberFramesAndChildren(editor, remaining)
+    remainingCount = remaining.length
+  })
+
+  const focusIdx = Math.min(removeIdx, Math.max(0, remainingCount - 1))
+  const remaining = getPaperFrames(editor)
+  const nextFrame = remaining[focusIdx]
+  if (nextFrame) {
+    focusBounds(
+      editor,
+      {
+        x: 0,
+        y: nextFrame.y,
+        w: PAPER_PAGE_W,
+        h: Math.min(PAPER_PAGE_H, 740),
+      },
+      300
+    )
+  }
+
+  return remainingCount
+}
+
 function clampShapeInsidePaper(prev: TLShape, next: TLShape): TLShape {
   const minX = -20
   const maxX = PAPER_PAGE_W - 24
@@ -315,7 +467,11 @@ function clampShapeInsidePaper(prev: TLShape, next: TLShape): TLShape {
   const clampedX = Math.min(maxX, Math.max(minX, next.x))
   const clampedY = Math.min(maxY, Math.max(minY, next.y))
 
-  if (clampedX === next.x && clampedY === next.y && next.parentId === prev.parentId) {
+  if (
+    clampedX === next.x &&
+    clampedY === next.y &&
+    next.parentId === prev.parentId
+  ) {
     return next
   }
 
@@ -334,6 +490,8 @@ export function installPaperModeGuards(
   const unsubAfterCreate = editor.sideEffects.registerAfterCreateHandler(
     'shape',
     (shape) => {
+      if (paperSystemMutationDepth > 0) return
+
       if (
         shape.meta?.isPaperTemplate ||
         shape.meta?.isPaperPage ||
@@ -360,27 +518,21 @@ export function installPaperModeGuards(
           : null)
 
       if (frame) {
-        editor.run(
-          () => {
-            if (editor.getShape(shape.id)) {
-              editor.reparentShapes([shape.id], frame.id)
-            }
-          },
-          { history: 'ignore', ignoreShapeLock: true }
-        )
+        runPaperSystemMutation(editor, () => {
+          if (editor.getShape(shape.id)) {
+            editor.reparentShapes([shape.id], frame.id)
+          }
+        })
         return
       }
 
       // Created outside every paper page (e.g. paste outside page): remove cleanly
       queueMicrotask(() => {
-        editor.run(
-          () => {
-            if (editor.getShape(shape.id)) {
-              editor.deleteShape(shape.id)
-            }
-          },
-          { history: 'ignore', ignoreShapeLock: true }
-        )
+        runPaperSystemMutation(editor, () => {
+          if (editor.getShape(shape.id)) {
+            editor.deleteShape(shape.id)
+          }
+        })
       })
       onBlockedOutside?.()
     }
@@ -389,6 +541,10 @@ export function installPaperModeGuards(
   const unsubBeforeChange = editor.sideEffects.registerBeforeChangeHandler(
     'shape',
     (prev, next) => {
+      if (paperSystemMutationDepth > 0) {
+        return next
+      }
+
       if (
         prev.meta?.isPaperTemplate ||
         prev.meta?.isPaperPage ||
@@ -406,6 +562,15 @@ export function installPaperModeGuards(
         return next
       }
 
+      // Leave live stroke/text/prop edits untouched when position & parent didn't change
+      if (
+        next.parentId === prev.parentId &&
+        next.x === prev.x &&
+        next.y === prev.y
+      ) {
+        return next
+      }
+
       // Keep shapes attached to a paper page frame and clamped within page boundaries
       if (next.parentId !== prev.parentId && !frameIds.has(next.parentId)) {
         return clampShapeInsidePaper(prev, { ...next, parentId: prev.parentId })
@@ -415,9 +580,44 @@ export function installPaperModeGuards(
     }
   )
 
+  const unsubBeforeInstanceState =
+    editor.sideEffects.registerBeforeChangeHandler(
+      'instance_page_state',
+      (_prev, next) => {
+        if (paperSystemMutationDepth > 0) return next
+        const frames = getPaperFrames(editor)
+        if (frames.length === 0) return next
+        const frameIds = new Set<string>(frames.map((f) => f.id))
+
+        const filteredSelected = next.selectedShapeIds.filter(
+          (id) => !frameIds.has(id)
+        )
+        const editedBlocked =
+          next.editingShapeId && frameIds.has(next.editingShapeId)
+        const hoveredBlocked =
+          next.hoveredShapeId && frameIds.has(next.hoveredShapeId)
+
+        if (
+          filteredSelected.length === next.selectedShapeIds.length &&
+          !editedBlocked &&
+          !hoveredBlocked
+        ) {
+          return next
+        }
+
+        return {
+          ...next,
+          selectedShapeIds: filteredSelected,
+          editingShapeId: editedBlocked ? null : next.editingShapeId,
+          hoveredShapeId: hoveredBlocked ? null : next.hoveredShapeId,
+        }
+      }
+    )
+
   const unsubBeforeDelete = editor.sideEffects.registerBeforeDeleteHandler(
     'shape',
     (shape) => {
+      if (paperSystemMutationDepth > 0) return
       if (shape.meta?.isPaperTemplate || shape.meta?.isPaperPage) {
         return false
       }
@@ -427,6 +627,7 @@ export function installPaperModeGuards(
   return () => {
     unsubAfterCreate()
     unsubBeforeChange()
+    unsubBeforeInstanceState()
     unsubBeforeDelete()
   }
 }

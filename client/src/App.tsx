@@ -1,9 +1,20 @@
-import { FilePlus2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Tldraw, type Editor, type TLShapeId } from 'tldraw'
 import { ApiKeyModal } from './components/ApiKeyModal'
 import { DockableTutorPanel } from './components/DockableTutorPanel'
 import { FileLibraryView } from './components/FileLibraryView'
+import {
+  PaperPageControlsOverlay,
+  type PaperPageControlsOverlayProps,
+} from './components/PaperPageControlsOverlay'
 import { SelectionQuickBar } from './components/SelectionQuickBar'
 import { TopBar } from './components/TopBar'
 import { TutorSidebar } from './components/TutorSidebar'
@@ -33,7 +44,9 @@ import {
 import { insertImageFileOntoBoard } from './lib/insertImage'
 import {
   addNextPaperPage,
+  deletePaperPage,
   ensurePaperPages,
+  insertPaperPageAfter,
   installPaperModeGuards,
   isPointInsidePaper,
 } from './lib/paperMode'
@@ -57,7 +70,6 @@ import type {
 } from './types/protocol'
 
 const THEME_STORAGE_KEY = 'omniboard_theme_v1'
-const TLDRAW_COMPONENTS = { PageMenu: null }
 const NON_CREATION_TOOLS = new Set([
   'select',
   'hand',
@@ -65,6 +77,23 @@ const NON_CREATION_TOOLS = new Set([
   'eraser',
   'laser',
 ])
+
+const PaperOverlayContext = createContext<PaperPageControlsOverlayProps>({
+  enabled: false,
+  onInsertPageAfter: () => {},
+  onDeletePage: () => {},
+  onAddPageAtEnd: () => {},
+})
+
+function PaperOverlayHost() {
+  const ctx = useContext(PaperOverlayContext)
+  return <PaperPageControlsOverlay {...ctx} />
+}
+
+const TLDRAW_COMPONENTS = {
+  PageMenu: null,
+  InFrontOfTheCanvas: PaperOverlayHost,
+}
 
 function loadInitialTheme(): AppTheme {
   try {
@@ -289,7 +318,9 @@ export default function App() {
       if (!target) return
       if (
         !target.closest('.tl-canvas') ||
-        target.closest('.tlui-layout, button, input, [role="menu"], [role="toolbar"]')
+        target.closest(
+          '.tlui-layout, [data-paper-ui="true"], button, input, [role="menu"], [role="toolbar"]'
+        )
       ) {
         return
       }
@@ -591,6 +622,60 @@ export default function App() {
     )
   }, [activeDoc])
 
+  const handleInsertPaperPageAfter = useCallback(
+    (afterPageNumber: number) => {
+      const editor = editorRef.current
+      if (!editor || activeDoc.format !== 'paper') return
+      const nextCount = insertPaperPageAfter(
+        editor,
+        afterPageNumber,
+        activeDoc.paperStyle || 'ruled'
+      )
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id
+            ? { ...d, pageCount: nextCount, updatedAt: Date.now() }
+            : d
+        )
+      )
+      syncBoardStatus()
+    },
+    [activeDoc, syncBoardStatus]
+  )
+
+  const handleDeletePaperPage = useCallback(
+    (pageNumber: number) => {
+      const editor = editorRef.current
+      if (!editor || activeDoc.format !== 'paper') return
+      const nextCount = deletePaperPage(editor, pageNumber)
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id
+            ? { ...d, pageCount: nextCount, updatedAt: Date.now() }
+            : d
+        )
+      )
+      syncBoardStatus()
+    },
+    [activeDoc, syncBoardStatus]
+  )
+
+  const paperOverlayValue = useMemo<PaperPageControlsOverlayProps>(
+    () => ({
+      enabled: editorReady && activeDoc.format === 'paper',
+      onInsertPageAfter: handleInsertPaperPageAfter,
+      onDeletePage: handleDeletePaperPage,
+      onAddPageAtEnd: handleAddPaperPage,
+    }),
+    [
+      editorReady,
+      activeDoc.format,
+      handleInsertPaperPageAfter,
+      handleDeletePaperPage,
+      handleAddPaperPage,
+    ]
+  )
+
   // Library actions
   const handleSelectDocument = useCallback(
     (docId: string) => {
@@ -780,12 +865,14 @@ export default function App() {
             activeDoc.format === 'paper' ? 'omniboard-paper-mode' : ''
           }`}
         >
-          <Tldraw
-            key={activeDoc.id}
-            onMount={handleMount}
-            persistenceKey={`omniboard-doc-${activeDoc.id}`}
-            components={TLDRAW_COMPONENTS}
-          />
+          <PaperOverlayContext.Provider value={paperOverlayValue}>
+            <Tldraw
+              key={activeDoc.id}
+              onMount={handleMount}
+              persistenceKey={`omniboard-doc-${activeDoc.id}`}
+              components={TLDRAW_COMPONENTS}
+            />
+          </PaperOverlayContext.Provider>
 
           <SelectionQuickBar
             selectedCount={selectedCount}
@@ -797,18 +884,6 @@ export default function App() {
             <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-xs dark:border-indigo-700 dark:bg-slate-800/95">
               {paperToast}
             </div>
-          )}
-
-          {activeDoc.format === 'paper' && (
-            <button
-              type="button"
-              onClick={handleAddPaperPage}
-              className="absolute bottom-14 left-3 z-30 inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white/95 px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-md backdrop-blur-xs transition hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900/95 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
-              title="Add another A4 paper page below"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              Add Page ({activeDoc.pageCount || 1})
-            </button>
           )}
         </div>
 
