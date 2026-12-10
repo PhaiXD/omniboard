@@ -459,6 +459,45 @@ export function deletePaperPage(editor: Editor, pageNumber: number): number {
   return remainingCount
 }
 
+export function movePaperPage(
+  editor: Editor,
+  pageNumber: number,
+  direction: 'up' | 'down'
+): void {
+  const frames = getPaperFrames(editor)
+  if (frames.length <= 1) return
+
+  const foundIdx = frames.findIndex((f, i) => {
+    const num =
+      typeof f.meta?.pageNumber === 'number' ? f.meta.pageNumber : i + 1
+    return num === pageNumber
+  })
+  const idx = foundIdx >= 0 ? foundIdx : pageNumber - 1
+  if (idx < 0 || idx >= frames.length) return
+
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1
+  if (targetIdx < 0 || targetIdx >= frames.length) return
+
+  const ordered = [...frames]
+  ;[ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]]
+
+  runPaperSystemMutation(editor, () => {
+    renumberFramesAndChildren(editor, ordered)
+    editor.sendToBack(ordered.map((f) => f.id))
+  })
+
+  focusBounds(
+    editor,
+    {
+      x: 0,
+      y: getPaperPageOriginY(targetIdx + 1),
+      w: PAPER_PAGE_W,
+      h: Math.min(PAPER_PAGE_H, 740),
+    },
+    320
+  )
+}
+
 function clampShapeInsidePaper(prev: TLShape, next: TLShape): TLShape {
   const minX = -20
   const maxX = PAPER_PAGE_W - 24
@@ -487,6 +526,24 @@ export function installPaperModeGuards(
   editor: Editor,
   onBlockedOutside?: () => void
 ): () => void {
+  const originalCanBindShapes = editor.canBindShapes.bind(editor)
+  editor.canBindShapes = (opts) => {
+    const toShape =
+      typeof opts.toShape === 'object' &&
+      opts.toShape !== null &&
+      'meta' in opts.toShape
+        ? (opts.toShape as TLShape)
+        : null
+    if (
+      toShape?.meta?.isPaperPage ||
+      toShape?.meta?.isPaperTemplate ||
+      toShape?.meta?.isImportedPage
+    ) {
+      return false
+    }
+    return originalCanBindShapes(opts)
+  }
+
   const unsubAfterCreate = editor.sideEffects.registerAfterCreateHandler(
     'shape',
     (shape) => {
@@ -629,38 +686,11 @@ export function installPaperModeGuards(
     }
   )
 
-  const unsubAfterCreateBinding = editor.sideEffects.registerAfterCreateHandler(
-    'binding',
-    (binding) => {
-      if (paperSystemMutationDepth > 0 || binding.type !== 'arrow') return
-      const target = editor.getShape(binding.toId)
-      if (
-        !target?.meta?.isPaperPage &&
-        !target?.meta?.isPaperTemplate &&
-        !target?.meta?.isImportedPage
-      ) {
-        return
-      }
-
-      queueMicrotask(() => {
-        runPaperSystemMutation(editor, () => {
-          if (editor.getBinding(binding.id)) {
-            editor.deleteBinding(binding.id)
-          }
-          const arrow = editor.getShape(binding.fromId)
-          if (arrow) {
-            reparentShapesIntoPaperPages(editor, [binding.fromId])
-          }
-        })
-      })
-    }
-  )
-
   return () => {
+    editor.canBindShapes = originalCanBindShapes
     unsubAfterCreate()
     unsubBeforeChange()
     unsubBeforeInstanceState()
     unsubBeforeDelete()
-    unsubAfterCreateBinding()
   }
 }

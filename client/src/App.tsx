@@ -49,6 +49,7 @@ import {
   insertPaperPageAfter,
   installPaperModeGuards,
   isPointInsidePaper,
+  movePaperPage,
 } from './lib/paperMode'
 import { loadAISettings, saveAISettings } from './lib/settings'
 import {
@@ -82,6 +83,7 @@ const PaperOverlayContext = createContext<PaperPageControlsOverlayProps>({
   enabled: false,
   onInsertPageAfter: () => {},
   onDeletePage: () => {},
+  onMovePage: () => {},
   onAddPageAtEnd: () => {},
 })
 
@@ -660,11 +662,27 @@ export default function App() {
     [activeDoc, syncBoardStatus]
   )
 
+  const handleMovePaperPage = useCallback(
+    (pageNumber: number, direction: 'up' | 'down') => {
+      const editor = editorRef.current
+      if (!editor || activeDoc.format !== 'paper') return
+      movePaperPage(editor, pageNumber, direction)
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id ? { ...d, updatedAt: Date.now() } : d
+        )
+      )
+      syncBoardStatus()
+    },
+    [activeDoc.format, activeDoc.id, syncBoardStatus]
+  )
+
   const paperOverlayValue = useMemo<PaperPageControlsOverlayProps>(
     () => ({
       enabled: editorReady && activeDoc.format === 'paper',
       onInsertPageAfter: handleInsertPaperPageAfter,
       onDeletePage: handleDeletePaperPage,
+      onMovePage: handleMovePaperPage,
       onAddPageAtEnd: handleAddPaperPage,
     }),
     [
@@ -672,6 +690,7 @@ export default function App() {
       activeDoc.format,
       handleInsertPaperPageAfter,
       handleDeletePaperPage,
+      handleMovePaperPage,
       handleAddPaperPage,
     ]
   )

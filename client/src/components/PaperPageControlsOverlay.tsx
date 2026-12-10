@@ -1,4 +1,4 @@
-import { FilePlus2, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, FilePlus2, Plus, Trash2 } from 'lucide-react'
 import { useEditor, useValue } from 'tldraw'
 import { PAPER_PAGE_H, PAPER_PAGE_W, getPaperFrames } from '../lib/paperMode'
 
@@ -6,6 +6,7 @@ export interface PaperPageControlsOverlayProps {
   enabled: boolean
   onInsertPageAfter: (pageNumber: number) => void
   onDeletePage: (pageNumber: number) => void
+  onMovePage: (pageNumber: number, direction: 'up' | 'down') => void
   onAddPageAtEnd: () => void
 }
 
@@ -22,6 +23,7 @@ export function PaperPageControlsOverlay({
   enabled,
   onInsertPageAfter,
   onDeletePage,
+  onMovePage,
   onAddPageAtEnd,
 }: PaperPageControlsOverlayProps) {
   const editor = useEditor()
@@ -90,6 +92,31 @@ export function PaperPageControlsOverlay({
           </span>
 
           <div className="flex items-center gap-1">
+            {totalPages > 1 && (
+              <>
+                <button
+                  type="button"
+                  data-paper-ui="true"
+                  disabled={page.pageNumber === 1}
+                  onClick={() => onMovePage(page.pageNumber, 'up')}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                  title="Move page up"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-paper-ui="true"
+                  disabled={page.pageNumber === totalPages}
+                  onClick={() => onMovePage(page.pageNumber, 'down')}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                  title="Move page down"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               data-paper-ui="true"
