@@ -313,8 +313,8 @@ export async function hasClearBlankSpaceInFrame(
   editor: Editor,
   frame: TLFrameShape,
   extraObstacles: Array<{ x: number; y: number; w: number; h: number }> = [],
-  minW = 360,
-  minH = 220
+  minW = 300,
+  minH = 180
 ): Promise<boolean> {
   const frameW = frame.props.w || PAPER_PAGE_W
   const frameH = frame.props.h || PAPER_PAGE_H

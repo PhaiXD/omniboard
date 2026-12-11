@@ -20,9 +20,10 @@ function renderLatex(tex: string, displayMode: boolean): string {
   }
 }
 
-function renderInlineSegments(text: string) {
-  // Split on inline $...$ (non-greedy, single-line) and **bold** and `code`
-  const tokenRegex = /(\$[^$\n]+?\$|\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g
+function renderInlineSegments(text: string, depth = 0) {
+  // Split on inline $...$, **bold**, `code`, and single-asterisk *italic*
+  const tokenRegex =
+    /(\$[^$\n]+?\$|\*\*[^*\n]+?\*\*|`[^`\n]+?`|\*[^\s*](?:[^*\n]*[^\s*])?\*)/g
   const parts = text.split(tokenRegex)
 
   return parts.map((part, idx) => {
@@ -37,9 +38,10 @@ function renderInlineSegments(text: string) {
       )
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const inner = part.slice(2, -2)
       return (
         <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
-          {part.slice(2, -2)}
+          {depth < 2 ? renderInlineSegments(inner, depth + 1) : formatProseMathSymbols(inner)}
         </strong>
       )
     }
@@ -51,6 +53,19 @@ function renderInlineSegments(text: string) {
         >
           {part.slice(1, -1)}
         </code>
+      )
+    }
+    if (
+      part.startsWith('*') &&
+      part.endsWith('*') &&
+      !part.startsWith('**') &&
+      part.length > 2
+    ) {
+      const inner = part.slice(1, -1)
+      return (
+        <em key={idx} className="italic">
+          {depth < 2 ? renderInlineSegments(inner, depth + 1) : formatProseMathSymbols(inner)}
+        </em>
       )
     }
     return <Fragment key={idx}>{formatProseMathSymbols(part)}</Fragment>
@@ -85,14 +100,99 @@ export function MathMarkdown({ content }: { content: string }) {
             {lines.map((line, lIdx) => {
               const trimmed = line.trim()
               if (!trimmed) return null
-              if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+
+              const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+              if (headingMatch) {
+                const level = headingMatch[1].length
+                const headingText = headingMatch[2]
+                if (level === 1) {
+                  return (
+                    <h1
+                      key={lIdx}
+                      className="pt-1 text-base font-bold text-slate-900 dark:text-white"
+                    >
+                      {renderInlineSegments(headingText)}
+                    </h1>
+                  )
+                }
+                if (level === 2) {
+                  return (
+                    <h2
+                      key={lIdx}
+                      className="pt-1 text-[15px] font-bold text-slate-900 dark:text-white"
+                    >
+                      {renderInlineSegments(headingText)}
+                    </h2>
+                  )
+                }
+                if (level === 3) {
+                  return (
+                    <h3
+                      key={lIdx}
+                      className="pt-1 text-sm font-semibold text-indigo-700 dark:text-indigo-300"
+                    >
+                      {renderInlineSegments(headingText)}
+                    </h3>
+                  )
+                }
                 return (
-                  <div key={lIdx} className="flex gap-2 pl-1">
+                  <h4
+                    key={lIdx}
+                    className="pt-0.5 text-[13px] font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    {renderInlineSegments(headingText)}
+                  </h4>
+                )
+              }
+
+              if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+                return (
+                  <hr
+                    key={lIdx}
+                    className="my-2 border-slate-200 dark:border-slate-700"
+                  />
+                )
+              }
+
+              const quoteMatch = trimmed.match(/^>\s?(.*)$/)
+              if (quoteMatch) {
+                return (
+                  <div
+                    key={lIdx}
+                    className="border-l-2 border-indigo-400/70 pl-2.5 text-slate-600 dark:text-slate-300"
+                  >
+                    {renderInlineSegments(quoteMatch[1])}
+                  </div>
+                )
+              }
+
+              const orderedMatch = trimmed.match(/^(\d+)\.\s+(.+)$/)
+              if (orderedMatch) {
+                const indent = line.search(/\S/) >= 2 ? 'pl-5' : 'pl-1'
+                return (
+                  <div key={lIdx} className={`flex gap-2 ${indent}`}>
+                    <span className="shrink-0 font-semibold text-indigo-600 dark:text-indigo-400">
+                      {orderedMatch[1]}.
+                    </span>
+                    <span>{renderInlineSegments(orderedMatch[2])}</span>
+                  </div>
+                )
+              }
+
+              if (
+                trimmed.startsWith('- ') ||
+                trimmed.startsWith('* ') ||
+                trimmed.startsWith('• ')
+              ) {
+                const indent = line.search(/\S/) >= 2 ? 'pl-5' : 'pl-1'
+                return (
+                  <div key={lIdx} className={`flex gap-2 ${indent}`}>
                     <span className="text-indigo-500 dark:text-indigo-400">•</span>
                     <span>{renderInlineSegments(trimmed.slice(2))}</span>
                   </div>
                 )
               }
+
               return <p key={lIdx}>{renderInlineSegments(line)}</p>
             })}
           </Fragment>

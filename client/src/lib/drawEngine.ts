@@ -43,6 +43,7 @@ import {
 const AI_META_TAG = 'omniboard-ai'
 const PAPER_MARGIN_X = 28
 const PAPER_MAX_W = PAPER_PAGE_W - PAPER_MARGIN_X * 2
+const PAPER_SCALE = 0.72
 
 export interface DrawContextOptions {
   anchorBounds?: { x: number; y: number; w: number; h: number } | null
@@ -151,18 +152,20 @@ function estimateActionDimensions(
   action: DrawAction,
   isPaperMode: boolean
 ): { w: number; h: number } {
+  const s = isPaperMode ? PAPER_SCALE : 1
   const capW = (w: number) => (isPaperMode ? Math.min(w, PAPER_MAX_W) : w)
+  const sc = (n: number) => Math.round(n * s)
   switch (action.type) {
     case 'step_card': {
-      const w = capW(isPaperMode ? 390 : 460)
+      const w = capW(sc(460))
       const count = Math.max(1, action.steps?.length || 1)
-      return { w, h: Math.min(820, 74 + count * 105) }
+      return { w, h: Math.min(820, sc(74 + count * 105)) }
     }
     case 'equation_steps': {
       const count = Math.max(1, action.lines?.length || 2)
       return {
-        w: capW(isPaperMode ? 560 : 640),
-        h: Math.min(760, 110 + count * 74),
+        w: capW(sc(640)),
+        h: Math.min(760, sc(110 + count * 74)),
       }
     }
     case 'flowchart': {
@@ -170,14 +173,17 @@ function estimateActionDimensions(
       const isLR =
         action.direction === 'LR' && (!isPaperMode || count <= 2)
       return {
-        w: capW(isLR ? 640 : 480),
-        h: Math.min(760, isLR ? 320 : 120 + count * 140),
+        w: capW(sc(isLR ? 640 : 480)),
+        h: Math.min(760, sc(isLR ? 320 : 120 + count * 140)),
       }
     }
     case 'geometry_diagram':
-      return { w: capW(action.preset === 'right_triangle' ? 620 : 540), h: 400 }
+      return {
+        w: capW(sc(action.preset === 'right_triangle' ? 620 : 540)),
+        h: sc(400),
+      }
     case 'plot_graph':
-      return { w: capW(580), h: 440 }
+      return { w: capW(sc(580)), h: sc(440) }
     case 'interactive_widget': {
       const widget = action.widget || 'function_explorer'
       const sliderExtra =
@@ -196,17 +202,20 @@ function estimateActionDimensions(
             : widget === 'step_reveal'
               ? 280 + cardExtra
               : 390 + sliderExtra
-      return { w: capW(560), h: Math.min(680, baseH) }
+      return {
+        w: capW(isPaperMode ? 440 : 560),
+        h: Math.min(680, baseH),
+      }
     }
     case 'callout_note': {
       const textLen = (action.title?.length || 0) + (action.text?.length || 0)
       return {
-        w: capW(220),
-        h: Math.max(200, Math.min(340, 140 + Math.ceil(textLen / 18) * 26)),
+        w: capW(sc(220)),
+        h: sc(Math.max(200, Math.min(340, 140 + Math.ceil(textLen / 18) * 26))),
       }
     }
     default:
-      return { w: capW(420), h: 260 }
+      return { w: capW(sc(420)), h: sc(260) }
   }
 }
 
@@ -578,6 +587,9 @@ export async function executeDrawActions(
   const meta = { createdBy: AI_META_TAG, turnId }
   const isPaperMode = getPaperFrames(editor).length > 0
   const paperStyle: PaperStyle = opts.paperStyle || 'ruled'
+  const ps = isPaperMode ? PAPER_SCALE : 1
+  const sc = (n: number) => Math.round(n * ps)
+  const textW = (visualW: number) => Math.max(24, Math.round(visualW / ps))
 
   let blockCursor = isPaperMode
     ? { x: PAPER_MARGIN_X, y: 64 }
@@ -677,6 +689,7 @@ export async function executeDrawActions(
             fill: 'none',
             dash: 'dashed',
             size: 'm',
+            scale: ps,
           },
         })
         createdIds.push(boxId)
@@ -684,7 +697,7 @@ export async function executeDrawActions(
 
         if (action.label) {
           const cleanLabel = cleanCanvasMath(action.label)
-          const labelY = boxTarget.y - 30
+          const labelY = boxTarget.y - sc(30)
           const labelId = createShapeId()
           editor.createShape({
             id: labelId,
@@ -698,6 +711,7 @@ export async function executeDrawActions(
               color,
               size: 's',
               font: 'draw',
+              scale: ps,
             },
           })
           createdIds.push(labelId)
@@ -720,9 +734,9 @@ export async function executeDrawActions(
 
         const color = validColor(action.color || 'green')
         const placement = action.placement || 'right'
-        const boxW = 270
-        const boxH = estimateTextHeight(noteText, 21, 84, 28, 34)
-        const gap = 42
+        const boxW = sc(270)
+        const boxH = sc(estimateTextHeight(noteText, 21, 84, 28, 34))
+        const gap = sc(42)
 
         let boxX = targetBounds.x + targetBounds.w + gap
         let boxY = targetBounds.y
@@ -856,6 +870,7 @@ export async function executeDrawActions(
             font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
+            scale: ps,
             richText: rich(noteText),
           },
         })
@@ -904,6 +919,7 @@ export async function executeDrawActions(
               start: { x: 0, y: 0 },
               end: { x: dx * 0.05, y: dy * 0.05 },
               arrowheadEnd: 'arrow',
+              scale: ps,
             },
           })
           createdIds.push(arrowId)
@@ -923,7 +939,7 @@ export async function executeDrawActions(
               : []
         if (steps.length === 0) continue
 
-        const cardW = isPaperMode ? 390 : 460
+        const cardW = sc(460)
         const baseColor = validColor(action.color || 'blue')
         const originX = blockCursor.x
         let currentY = blockCursor.y
@@ -931,15 +947,16 @@ export async function executeDrawActions(
         const headerTitle = cleanCanvasMath(
           action.title?.trim() || 'Step-by-Step Guide'
         )
-        const headerH = estimateTextHeight(headerTitle, 28, 60, 34, 30)
+        const headerH = sc(estimateTextHeight(headerTitle, 28, 60, 34, 30))
         const stepBodies = steps.map((s) =>
           cleanCanvasMath(`${s.heading}\n${s.content}`)
         )
         const stepHeights = stepBodies.map((body) =>
-          estimateTextHeight(body, 32, 80, 29, 36)
+          sc(estimateTextHeight(body, 32, 80, 29, 36))
         )
+        const stepGap = sc(14)
         const estTotalH =
-          headerH + 14 + stepHeights.reduce((a, b) => a + b + 14, 0)
+          headerH + stepGap + stepHeights.reduce((a, b) => a + b + stepGap, 0)
 
         focusBounds(
           editor,
@@ -966,6 +983,7 @@ export async function executeDrawActions(
             font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
+            scale: ps,
             richText: toRichText(headerTitle),
           },
         })
@@ -981,7 +999,7 @@ export async function executeDrawActions(
           headerId,
           currentY + headerH
         )
-        currentY = actualHeaderBottom + 14
+        currentY = actualHeaderBottom + stepGap
 
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i]
@@ -1006,6 +1024,7 @@ export async function executeDrawActions(
               font: 'draw',
               align: 'start',
               verticalAlign: 'middle',
+              scale: ps,
               richText: toRichText(body),
             },
           })
@@ -1021,10 +1040,10 @@ export async function executeDrawActions(
             stepId,
             currentY + stepH
           )
-          currentY = actualStepBottom + 14
+          currentY = actualStepBottom + stepGap
         }
 
-        blockCursor = { x: originX, y: currentY + 48 }
+        blockCursor = { x: originX, y: currentY + sc(48) }
         finalizePaperAction()
         continue
       }
@@ -1036,25 +1055,26 @@ export async function executeDrawActions(
             isPaperMode && action.nodes.length > 2
               ? 'TB'
               : action.direction || 'TB',
-          nodesep: 65,
-          ranksep: 88,
-          marginx: 20,
-          marginy: 20,
+          nodesep: sc(65),
+          ranksep: sc(88),
+          marginx: sc(20),
+          marginy: sc(20),
         })
         g.setDefaultEdgeLabel(() => ({}))
 
         const nodeDims = new Map<string, { w: number; h: number }>()
         for (const node of action.nodes) {
           const cleanLabel = cleanCanvasMath(node.label)
-          const maxNodeW = isPaperMode ? 220 : 280
-          const w = Math.min(maxNodeW, Math.max(175, cleanLabel.length * 10 + 48))
-          const h = estimateTextHeight(
+          const rawW = Math.min(280, Math.max(175, cleanLabel.length * 10 + 48))
+          const rawH = estimateTextHeight(
             cleanLabel,
-            Math.max(13, Math.floor((w - 36) / 10.5)),
+            Math.max(13, Math.floor((rawW - 36) / 10.5)),
             74,
             28,
             34
           )
+          const w = sc(rawW)
+          const h = sc(rawH)
           nodeDims.set(node.id, { w, h })
           g.setNode(node.id, { width: w, height: h })
         }
@@ -1071,8 +1091,11 @@ export async function executeDrawActions(
         let contentTopY = blockCursor.y
 
         const graphInfo = g.graph()
-        const graphW = Math.max(360, graphInfo.width || 420)
-        const graphH = Math.max(240, (graphInfo.height || 300) + (action.title ? 48 : 0))
+        const graphW = Math.max(sc(360), graphInfo.width || sc(420))
+        const graphH = Math.max(
+          sc(240),
+          (graphInfo.height || sc(300)) + (action.title ? sc(48) : 0)
+        )
         focusBounds(editor, { x: originX, y: contentTopY, w: graphW, h: graphH }, 350)
 
         if (action.title) {
@@ -1090,11 +1113,12 @@ export async function executeDrawActions(
               color: validColor(action.color || 'black'),
               size: 'l',
               font: 'draw',
+              scale: ps,
             },
           })
           createdIds.push(titleId)
           await animateWriteText(editor, titleId, cleanTitle, 200)
-          contentTopY += 48
+          contentTopY += sc(48)
         }
 
         const nodeRects = new Map<
@@ -1132,6 +1156,7 @@ export async function executeDrawActions(
               font: 'draw',
               align: 'middle',
               verticalAlign: 'middle',
+              scale: ps,
               richText: rich(node.label),
             },
           })
@@ -1182,13 +1207,14 @@ export async function executeDrawActions(
               end: { x: dx * 0.05, y: dy * 0.05 },
               text: cleanCanvasMath(edge.label || ''),
               arrowheadEnd: 'arrow',
+              scale: ps,
             },
           })
           createdIds.push(edgeId)
           await animateStrokeDraw(editor, edgeId, dx, dy, 150)
         }
 
-        blockCursor = { x: originX, y: maxBottomY + 64 }
+        blockCursor = { x: originX, y: maxBottomY + sc(64) }
         finalizePaperAction()
         continue
       }
@@ -1210,26 +1236,25 @@ export async function executeDrawActions(
 
         const maxLhsLen = Math.max(4, ...cleanedLines.map((l) => l.lhs.length))
         const maxRhsLen = Math.max(4, ...cleanedLines.map((l) => l.rhs.length))
-        let lhsW = Math.max(120, Math.min(320, maxLhsLen * 14 + 32))
-        const opW = 40
-        let rhsW = Math.max(120, Math.min(320, maxRhsLen * 14 + 32))
+        let lhsW = sc(Math.max(120, Math.min(320, maxLhsLen * 14 + 32)))
+        const opW = sc(40)
+        let rhsW = sc(Math.max(120, Math.min(320, maxRhsLen * 14 + 32)))
         const hasNotes = cleanedLines.some((l) => Boolean(l.note))
-        let noteW = hasNotes ? 265 : 0
-        const noteGap = hasNotes ? 24 : 0
-        const padX = 28
-        const padY = 22
+        let noteW = hasNotes ? sc(265) : 0
+        const noteGap = hasNotes ? sc(24) : 0
+        const padX = sc(28)
+        const padY = sc(22)
 
         if (isPaperMode) {
-          const paperEqMaxW = Math.min(560, PAPER_MAX_W)
           const fixedW = padX * 2 + opW + noteGap
-          const maxFlexW = Math.max(280, paperEqMaxW - fixedW)
+          const maxFlexW = Math.max(240, PAPER_MAX_W - fixedW)
           const totalFlexW = lhsW + rhsW + noteW
           if (totalFlexW > maxFlexW) {
             const scale = maxFlexW / totalFlexW
-            lhsW = Math.max(96, Math.floor(lhsW * scale))
-            rhsW = Math.max(96, Math.floor(rhsW * scale))
+            lhsW = Math.max(sc(96), Math.floor(lhsW * scale))
+            rhsW = Math.max(sc(96), Math.floor(rhsW * scale))
             if (hasNotes) {
-              noteW = Math.max(130, maxFlexW - lhsW - rhsW)
+              noteW = Math.max(sc(130), maxFlexW - lhsW - rhsW)
             }
           }
         }
@@ -1238,14 +1263,16 @@ export async function executeDrawActions(
           action.title?.trim() || 'Step-by-Step Solution'
         )
         const cardW = padX * 2 + lhsW + opW + rhsW + noteGap + noteW
-        const headerH = Math.max(
-          46,
-          estimateTextHeight(
-            cleanTitle,
-            Math.max(20, Math.floor((cardW - padX * 2) / 14)),
-            44,
-            34,
-            12
+        const headerH = sc(
+          Math.max(
+            46,
+            estimateTextHeight(
+              cleanTitle,
+              Math.max(20, Math.floor((cardW - padX * 2) / Math.max(8, 14 * ps))),
+              44,
+              34,
+              12
+            )
           )
         )
 
@@ -1256,11 +1283,12 @@ export async function executeDrawActions(
             ? Math.max(1, Math.ceil(line.note.length / 18))
             : 1
           const maxLines = Math.max(lhsWrapped, rhsWrapped, noteWrapped)
-          return Math.max(48, maxLines * 32 + 18)
+          return sc(Math.max(48, maxLines * 32 + 18))
         })
 
-        const bodyH = rowHeights.reduce((sum, h) => sum + h + 12, 0)
-        const totalH = padY + headerH + 12 + bodyH + padY
+        const rowGap = sc(12)
+        const bodyH = rowHeights.reduce((sum, h) => sum + h + rowGap, 0)
+        const totalH = padY + headerH + rowGap + bodyH + padY
 
         focusBounds(editor, { x: originX, y: originY, w: cardW, h: totalH }, 340)
 
@@ -1280,6 +1308,7 @@ export async function executeDrawActions(
             fill: 'semi',
             dash: 'draw',
             size: 's',
+            scale: ps,
           },
         })
         createdIds.push(bgId)
@@ -1304,7 +1333,8 @@ export async function executeDrawActions(
             size: 'm',
             font: 'draw',
             autoSize: false,
-            w: cardW - padX * 2,
+            w: textW(cardW - padX * 2),
+            scale: ps,
             textAlign: 'start',
           },
         })
@@ -1317,7 +1347,7 @@ export async function executeDrawActions(
         const noteX = rhsX + rhsW + noteGap
         let rowY = Math.max(
           originY + padY + headerH,
-          getActualBottom(editor, titleId, originY + padY + headerH) + 12
+          getActualBottom(editor, titleId, originY + padY + headerH) + rowGap
         )
 
         for (let i = 0; i < cleanedLines.length; i++) {
@@ -1327,13 +1357,13 @@ export async function executeDrawActions(
           const rowShapeIds: TLShapeId[] = []
 
           if (line.highlight) {
-            const targetW = lhsW + opW + rhsW + 20
+            const targetW = lhsW + opW + rhsW + sc(20)
             hlId = createShapeId()
             editor.createShape({
               id: hlId,
               type: 'geo',
-              x: lhsX - 10,
-              y: rowY - 4,
+              x: lhsX - sc(10),
+              y: rowY - sc(4),
               opacity: 0.2,
               meta,
               props: {
@@ -1343,6 +1373,7 @@ export async function executeDrawActions(
                 color: 'light-green',
                 fill: 'solid',
                 size: 's',
+                scale: ps,
               },
             })
             createdIds.push(hlId)
@@ -1366,7 +1397,8 @@ export async function executeDrawActions(
                 size: 'm',
                 font: 'draw',
                 autoSize: false,
-                w: lhsW,
+                w: textW(lhsW),
+                scale: ps,
                 textAlign: 'end',
               },
             })
@@ -1390,7 +1422,8 @@ export async function executeDrawActions(
                 size: 'm',
                 font: 'draw',
                 autoSize: false,
-                w: opW,
+                w: textW(opW),
+                scale: ps,
                 textAlign: 'middle',
               },
             })
@@ -1414,7 +1447,8 @@ export async function executeDrawActions(
                 size: 'm',
                 font: 'draw',
                 autoSize: false,
-                w: rhsW,
+                w: textW(rhsW),
+                scale: ps,
                 textAlign: 'start',
               },
             })
@@ -1424,7 +1458,7 @@ export async function executeDrawActions(
           }
 
           if (line.note) {
-            const noteY = rowY + 3
+            const noteY = rowY + sc(3)
             const noteId = createShapeId()
             editor.createShape({
               id: noteId,
@@ -1439,7 +1473,8 @@ export async function executeDrawActions(
                 size: 's',
                 font: 'draw',
                 autoSize: false,
-                w: noteW,
+                w: textW(noteW),
+                scale: ps,
                 textAlign: 'start',
               },
             })
@@ -1461,7 +1496,7 @@ export async function executeDrawActions(
             })
           }
 
-          rowY = Math.max(rowY + rowH, actualRowBottom + 12)
+          rowY = Math.max(rowY + rowH, actualRowBottom + rowGap)
         }
 
         const finalCardH = Math.max(totalH, rowY + padY - originY)
@@ -1473,7 +1508,7 @@ export async function executeDrawActions(
           })
         }
 
-        blockCursor = { x: originX, y: originY + finalCardH + 56 }
+        blockCursor = { x: originX, y: originY + finalCardH + sc(56) }
         finalizePaperAction()
         continue
       }
@@ -1520,6 +1555,7 @@ export async function executeDrawActions(
               bend: bend * 0.02,
               arrowheadStart: 'none',
               arrowheadEnd: opts.arrowEnd ? 'arrow' : 'none',
+              scale: ps,
               text: opts.label ? cleanCanvasMath(opts.label) : '',
             },
           })
@@ -1545,7 +1581,7 @@ export async function executeDrawActions(
             id,
             type: 'text',
             x,
-            y: y + 10,
+            y: y + sc(10),
             opacity: 0.05,
             meta,
             props: {
@@ -1554,12 +1590,13 @@ export async function executeDrawActions(
               size: opts.size || 's',
               font: 'draw',
               autoSize: false,
-              w,
+              w: textW(w),
+              scale: ps,
               textAlign: opts.align || 'start',
             },
           })
           createdIds.push(id)
-          await animateSlideFade(editor, id, 'text', y, opts.duration ?? 150, 10)
+          await animateSlideFade(editor, id, 'text', y, opts.duration ?? 150, sc(10))
           return id
         }
 
@@ -1586,6 +1623,7 @@ export async function executeDrawActions(
               fill: 'semi',
               dash: 'draw',
               size: 's',
+              scale: ps,
             },
           })
           createdIds.push(bgId)
@@ -1601,8 +1639,8 @@ export async function executeDrawActions(
           editor.createShape({
             id: titleId,
             type: 'text',
-            x: originX + 24,
-            y: originY + 18,
+            x: originX + sc(24),
+            y: originY + sc(18),
             opacity: 0.3,
             meta,
             props: {
@@ -1611,7 +1649,8 @@ export async function executeDrawActions(
               size: 'm',
               font: 'draw',
               autoSize: false,
-              w: cardW - 48,
+              w: textW(cardW - sc(48)),
+              scale: ps,
               textAlign: 'start',
             },
           })
@@ -1620,16 +1659,16 @@ export async function executeDrawActions(
         }
 
         if (preset === 'right_triangle') {
-          const cardW = 620
-          const cardH = 400
+          const cardW = sc(620)
+          const cardH = sc(400)
           await createCardFrame(cardW, cardH, 'Right Triangle Diagram')
 
-          const Ax = originX + 145
-          const Ay = originY + 310
-          const Cx = originX + 410
-          const Cy = originY + 310
-          const Bx = originX + 410
-          const By = originY + 105
+          const Ax = originX + sc(145)
+          const Ay = originY + sc(310)
+          const Cx = originX + sc(410)
+          const Cy = originY + sc(310)
+          const Bx = originX + sc(410)
+          const By = originY + sc(105)
 
           const findCallout = (key: string) =>
             action.callouts?.find((c) => c.target?.toLowerCase() === key)?.text
@@ -1647,7 +1686,7 @@ export async function executeDrawActions(
           await createAnimatedSeg(Cx, Cy, Bx, By, { color: 'red', size: 'm', duration: 220 })
           await createAnimatedSeg(Ax, Ay, Bx, By, { color: 'blue', size: 'm', duration: 240 })
 
-          const sq = 22
+          const sq = sc(22)
           await createAnimatedSeg(Cx - sq, Cy, Cx - sq, Cy - sq, {
             color: 'grey',
             size: 's',
@@ -1658,20 +1697,20 @@ export async function executeDrawActions(
             size: 's',
             duration: 100,
           })
-          await createAnimatedLabel(Cx - 56, Cy - 28, 34, rightText, {
+          await createAnimatedLabel(Cx - sc(56), Cy - sc(28), sc(34), rightText, {
             color: 'grey',
             size: 's',
             align: 'end',
             duration: 110,
           })
 
-          await createAnimatedSeg(Ax + 44, Ay, Ax + 35, Ay - 27, {
+          await createAnimatedSeg(Ax + sc(44), Ay, Ax + sc(35), Ay - sc(27), {
             color: 'violet',
             size: 's',
-            bend: 6,
+            bend: sc(6),
             duration: 130,
           })
-          await createAnimatedLabel(Ax + 48, Ay - 30, 60, thetaText, {
+          await createAnimatedLabel(Ax + sc(48), Ay - sc(30), sc(60), thetaText, {
             color: 'violet',
             size: 'm',
             align: 'start',
@@ -1680,13 +1719,13 @@ export async function executeDrawActions(
 
           const hypMidX = (Ax + Bx) / 2
           const hypMidY = (Ay + By) / 2
-          await createAnimatedSeg(originX + 198, hypMidY - 52, hypMidX - 10, hypMidY - 8, {
+          await createAnimatedSeg(originX + sc(198), hypMidY - sc(52), hypMidX - sc(10), hypMidY - sc(8), {
             color: 'blue',
             size: 's',
             arrowEnd: true,
             duration: 160,
           })
-          await createAnimatedLabel(originX + 20, hypMidY - 70, 175, hypText, {
+          await createAnimatedLabel(originX + sc(20), hypMidY - sc(70), sc(175), hypText, {
             color: 'blue',
             size: 's',
             align: 'end',
@@ -1695,13 +1734,13 @@ export async function executeDrawActions(
 
           const oppMidX = Cx
           const oppMidY = (Cy + By) / 2
-          await createAnimatedSeg(oppMidX + 42, oppMidY, oppMidX + 8, oppMidY, {
+          await createAnimatedSeg(oppMidX + sc(42), oppMidY, oppMidX + sc(8), oppMidY, {
             color: 'red',
             size: 's',
             arrowEnd: true,
             duration: 160,
           })
-          await createAnimatedLabel(oppMidX + 46, oppMidY - 14, 155, oppText, {
+          await createAnimatedLabel(oppMidX + sc(46), oppMidY - sc(14), sc(155), oppText, {
             color: 'red',
             size: 's',
             align: 'start',
@@ -1710,32 +1749,32 @@ export async function executeDrawActions(
 
           const adjMidX = (Ax + Cx) / 2
           const adjMidY = Cy
-          await createAnimatedSeg(adjMidX, adjMidY + 30, adjMidX, adjMidY + 8, {
+          await createAnimatedSeg(adjMidX, adjMidY + sc(30), adjMidX, adjMidY + sc(8), {
             color: 'green',
             size: 's',
             arrowEnd: true,
             duration: 160,
           })
-          await createAnimatedLabel(adjMidX - 110, adjMidY + 34, 220, adjText, {
+          await createAnimatedLabel(adjMidX - sc(110), adjMidY + sc(34), sc(220), adjText, {
             color: 'green',
             size: 's',
             align: 'middle',
             duration: 130,
           })
 
-          blockCursor = { x: originX, y: originY + cardH + 56 }
+          blockCursor = { x: originX, y: originY + cardH + sc(56) }
           finalizePaperAction()
           continue
         }
 
         if (preset === 'circle') {
-          const cardW = 540
-          const cardH = 380
+          const cardW = sc(540)
+          const cardH = sc(380)
           await createCardFrame(cardW, cardH, 'Circle Diagram')
 
-          const r = 105
+          const r = sc(105)
           const cx = originX + cardW / 2
-          const cy = originY + 215
+          const cy = originY + sc(215)
 
           const circleId = createShapeId()
           editor.createShape({
@@ -1753,6 +1792,7 @@ export async function executeDrawActions(
               fill: 'none',
               dash: 'draw',
               size: 'm',
+              scale: ps,
             },
           })
           createdIds.push(circleId)
@@ -1763,26 +1803,28 @@ export async function executeDrawActions(
             260
           )
 
+          const dotR = sc(5)
           const dotId = createShapeId()
           editor.createShape({
             id: dotId,
             type: 'geo',
-            x: cx - 5,
-            y: cy - 5,
+            x: cx - dotR,
+            y: cy - dotR,
             meta,
             props: {
               geo: 'ellipse',
-              w: 10,
-              h: 10,
+              w: dotR * 2,
+              h: dotR * 2,
               color: 'black',
               fill: 'solid',
               size: 's',
+              scale: ps,
             },
           })
           createdIds.push(dotId)
 
           if (action.centerLabel) {
-            await createAnimatedLabel(cx - 28, cy - 28, 30, action.centerLabel, {
+            await createAnimatedLabel(cx - sc(28), cy - sc(28), sc(30), action.centerLabel, {
               color: 'black',
               size: 's',
               align: 'end',
@@ -1795,13 +1837,13 @@ export async function executeDrawActions(
             size: 'm',
             duration: 210,
           })
-          await createAnimatedSeg(cx + r + 28, cy, cx + r / 2, cy + 4, {
+          await createAnimatedSeg(cx + r + sc(28), cy, cx + r / 2, cy + sc(4), {
             color: 'blue',
             size: 's',
             arrowEnd: true,
             duration: 150,
           })
-          await createAnimatedLabel(cx + r + 32, cy - 12, 120, action.radiusLabel || 'r', {
+          await createAnimatedLabel(cx + r + sc(32), cy - sc(12), sc(120), action.radiusLabel || 'r', {
             color: 'blue',
             size: 's',
             align: 'start',
@@ -1809,13 +1851,13 @@ export async function executeDrawActions(
           })
 
           if (action.diameterLabel) {
-            await createAnimatedSeg(cx - r, cy + 36, cx + r, cy + 36, {
+            await createAnimatedSeg(cx - r, cy + sc(36), cx + r, cy + sc(36), {
               color: 'green',
               size: 's',
               dash: 'dashed',
               duration: 210,
             })
-            await createAnimatedLabel(cx - 80, cy + r + 16, 160, action.diameterLabel, {
+            await createAnimatedLabel(cx - sc(80), cy + r + sc(16), sc(160), action.diameterLabel, {
               color: 'green',
               size: 's',
               align: 'middle',
@@ -1823,14 +1865,14 @@ export async function executeDrawActions(
             })
           }
 
-          blockCursor = { x: originX, y: originY + cardH + 56 }
+          blockCursor = { x: originX, y: originY + cardH + sc(56) }
           finalizePaperAction()
           continue
         }
 
         if (preset === 'axes_vectors') {
-          const cardW = 540
-          const cardH = 400
+          const cardW = sc(540)
+          const cardH = sc(400)
           await createCardFrame(cardW, cardH, 'Vector Diagram')
 
           const vectors = action.vectors || []
@@ -1840,10 +1882,10 @@ export async function executeDrawActions(
           const maxX = Math.max(...xs, 1)
           const minY = Math.min(...ys)
           const maxY = Math.max(...ys, 1)
-          const padLeft = 75
-          const padTop = 75
-          const plotW = cardW - 150
-          const plotH = cardH - 135
+          const padLeft = sc(75)
+          const padTop = sc(75)
+          const plotW = cardW - sc(150)
+          const plotH = cardH - sc(135)
           const spanX = Math.max(1, maxX - minX)
           const spanY = Math.max(1, maxY - minY)
           const scale = Math.min(plotW / spanX, plotH / spanY)
@@ -1855,30 +1897,30 @@ export async function executeDrawActions(
 
           const originPt = toCanvas(0, 0)
           await createAnimatedSeg(
-            originX + padLeft - 15,
+            originX + padLeft - sc(15),
             originPt.y,
-            originX + padLeft + plotW + 20,
+            originX + padLeft + plotW + sc(20),
             originPt.y,
             { color: 'grey', size: 's', arrowEnd: true, duration: 170 }
           )
           await createAnimatedSeg(
             originPt.x,
-            originY + padTop + plotH + 15,
+            originY + padTop + plotH + sc(15),
             originPt.x,
-            originY + padTop - 15,
+            originY + padTop - sc(15),
             { color: 'grey', size: 's', arrowEnd: true, duration: 170 }
           )
           await createAnimatedLabel(
-            originX + padLeft + plotW + 24,
-            originPt.y - 12,
-            40,
+            originX + padLeft + plotW + sc(24),
+            originPt.y - sc(12),
+            sc(40),
             action.xLabel || 'x',
             { color: 'grey', size: 's', duration: 90 }
           )
           await createAnimatedLabel(
-            originPt.x - 16,
-            originY + padTop - 36,
-            40,
+            originPt.x - sc(16),
+            originY + padTop - sc(36),
+            sc(40),
             action.yLabel || 'y',
             { color: 'grey', size: 's', align: 'middle', duration: 90 }
           )
@@ -1896,7 +1938,7 @@ export async function executeDrawActions(
             if (vec.label) {
               const midX = (p1.x + p2.x) / 2
               const midY = (p1.y + p2.y) / 2
-              await createAnimatedLabel(midX + 8, midY - 24, 140, vec.label, {
+              await createAnimatedLabel(midX + sc(8), midY - sc(24), sc(140), vec.label, {
                 color: col,
                 size: 's',
                 duration: 120,
@@ -1904,27 +1946,27 @@ export async function executeDrawActions(
             }
           }
 
-          blockCursor = { x: originX, y: originY + cardH + 56 }
+          blockCursor = { x: originX, y: originY + cardH + sc(56) }
           finalizePaperAction()
           continue
         }
 
-        const cardW = 540
-        const cardH = 380
+        const cardW = sc(540)
+        const cardH = sc(380)
         await createCardFrame(cardW, cardH, 'Geometry Diagram')
 
         const ptsMap = new Map<string, { x: number; y: number; label?: string }>()
-        const innerX = originX + 70
-        const innerY = originY + 75
-        const innerW = cardW - 140
-        const innerH = cardH - 135
+        const innerX = originX + sc(70)
+        const innerY = originY + sc(75)
+        const innerW = cardW - sc(140)
+        const innerH = cardH - sc(135)
 
         for (const p of action.points || []) {
           const cx = innerX + (p.x / 100) * innerW
           const cy = innerY + ((100 - p.y) / 100) * innerH
           ptsMap.set(p.id, { x: cx, y: cy, label: p.label })
           if (p.label) {
-            await createAnimatedLabel(cx - 18, cy - 26, 40, p.label, {
+            await createAnimatedLabel(cx - sc(18), cy - sc(26), sc(40), p.label, {
               color: 'black',
               size: 's',
               align: 'middle',
@@ -1948,14 +1990,14 @@ export async function executeDrawActions(
           })
         }
 
-        blockCursor = { x: originX, y: originY + cardH + 56 }
+        blockCursor = { x: originX, y: originY + cardH + sc(56) }
         finalizePaperAction()
         continue
       }
 
       if (action.type === 'plot_graph') {
-        const cardW = isPaperMode ? Math.min(580, PAPER_MAX_W) : 580
-        const cardH = 440
+        const cardW = isPaperMode ? Math.min(sc(580), PAPER_MAX_W) : 580
+        const cardH = sc(440)
         const originX = blockCursor.x
         const originY = blockCursor.y
         const baseColor = validColor(action.color || 'blue')
@@ -1978,6 +2020,7 @@ export async function executeDrawActions(
             fill: 'semi',
             dash: 'draw',
             size: 's',
+            scale: ps,
           },
         })
         createdIds.push(bgId)
@@ -1988,8 +2031,8 @@ export async function executeDrawActions(
         editor.createShape({
           id: titleId,
           type: 'text',
-          x: originX + 24,
-          y: originY + 18,
+          x: originX + sc(24),
+          y: originY + sc(18),
           opacity: 0.3,
           meta,
           props: {
@@ -1998,7 +2041,8 @@ export async function executeDrawActions(
             size: 'm',
             font: 'draw',
             autoSize: false,
-            w: cardW - 48,
+            w: textW(cardW - sc(48)),
+            scale: ps,
             textAlign: 'start',
           },
         })
@@ -2010,10 +2054,10 @@ export async function executeDrawActions(
         const yMin = action.yRange?.[0] ?? -6
         const yMax = action.yRange?.[1] !== undefined && action.yRange[1] > yMin ? action.yRange[1] : yMin + 12
 
-        const plotX = originX + 66
-        const plotY = originY + 70
-        const plotW = cardW - 104
-        const plotH = cardH - 124
+        const plotX = originX + sc(66)
+        const plotY = originY + sc(70)
+        const plotW = cardW - sc(104)
+        const plotH = cardH - sc(124)
 
         const mapX = (x: number) => plotX + ((x - xMin) / (xMax - xMin)) * plotW
         const mapY = (y: number) => plotY + plotH - ((y - yMin) / (yMax - yMin)) * plotH
@@ -2051,6 +2095,7 @@ export async function executeDrawActions(
               end: opts.animate ? { x: dx * 0.02, y: dy * 0.02 } : { x: dx, y: dy },
               arrowheadStart: 'none',
               arrowheadEnd: opts.arrowEnd ? 'arrow' : 'none',
+              scale: ps,
             },
           })
           createdIds.push(id)
@@ -2079,14 +2124,14 @@ export async function executeDrawActions(
         // X and Y axes
         const axisY = yMin <= 0 && yMax >= 0 ? mapY(0) : plotY + plotH
         const axisX = xMin <= 0 && xMax >= 0 ? mapX(0) : plotX
-        await drawLine(plotX - 8, axisY, plotX + plotW + 12, axisY, {
+        await drawLine(plotX - sc(8), axisY, plotX + plotW + sc(12), axisY, {
           color: 'black',
           size: 's',
           dash: 'draw',
           arrowEnd: true,
           animate: true,
         })
-        await drawLine(axisX, plotY + plotH + 8, axisX, plotY - 12, {
+        await drawLine(axisX, plotY + plotH + sc(8), axisX, plotY - sc(12), {
           color: 'black',
           size: 's',
           dash: 'draw',
@@ -2109,20 +2154,21 @@ export async function executeDrawActions(
               size: 's',
               font: 'draw',
               autoSize: false,
-              w: 48,
+              w: textW(sc(48)),
+              scale: ps,
               textAlign: align,
             },
           })
           createdIds.push(tid)
         }
-        addTickLabel(plotX - 24, axisY + 6, String(Number(xMin.toFixed(1))), 'middle')
-        addTickLabel(plotX + plotW - 24, axisY + 6, String(Number(xMax.toFixed(1))), 'middle')
-        addTickLabel(axisX - 54, plotY - 10, String(Number(yMax.toFixed(1))), 'end')
-        addTickLabel(axisX - 54, plotY + plotH - 12, String(Number(yMin.toFixed(1))), 'end')
+        addTickLabel(plotX - sc(24), axisY + sc(6), String(Number(xMin.toFixed(1))), 'middle')
+        addTickLabel(plotX + plotW - sc(24), axisY + sc(6), String(Number(xMax.toFixed(1))), 'middle')
+        addTickLabel(axisX - sc(54), plotY - sc(10), String(Number(yMax.toFixed(1))), 'end')
+        addTickLabel(axisX - sc(54), plotY + plotH - sc(12), String(Number(yMin.toFixed(1))), 'end')
 
         // Plot each mathematical curve
         const curves = action.curves || []
-        let legendY = originY + 58
+        let legendY = originY + sc(58)
         for (const curve of curves) {
           const fn = compileMathExpr(curve.expr)
           if (!fn) continue
@@ -2187,6 +2233,7 @@ export async function executeDrawActions(
                 fill: 'none',
                 dash: curve.dashed ? 'dashed' : 'draw',
                 size: 'm',
+                scale: ps,
                 segments: [
                   {
                     type: segments[0].type,
@@ -2207,8 +2254,8 @@ export async function executeDrawActions(
             editor.createShape({
               id: legId,
               type: 'text',
-              x: originX + cardW - 220,
-              y: legendY + 10,
+              x: originX + cardW - sc(220),
+              y: legendY + sc(10),
               opacity: 0.05,
               meta,
               props: {
@@ -2217,13 +2264,14 @@ export async function executeDrawActions(
                 size: 's',
                 font: 'draw',
                 autoSize: false,
-                w: 196,
+                w: textW(sc(196)),
+                scale: ps,
                 textAlign: 'end',
               },
             })
             createdIds.push(legId)
-            await animateSlideFade(editor, legId, 'text', legendY, 130, 10)
-            legendY += 24
+            await animateSlideFade(editor, legId, 'text', legendY, 130, sc(10))
+            legendY += sc(24)
           }
         }
 
@@ -2233,35 +2281,37 @@ export async function executeDrawActions(
           const cx = mapX(pt.x)
           const cy = mapY(pt.y)
           const col = validColor(pt.color || 'red')
+          const dotR = sc(6)
 
           const dotId = createShapeId()
           editor.createShape({
             id: dotId,
             type: 'geo',
-            x: cx - 6,
-            y: cy - 6,
+            x: cx - dotR,
+            y: cy - dotR,
             opacity: 0.05,
             meta,
             props: {
               geo: 'ellipse',
-              w: 12,
-              h: 12,
+              w: dotR * 2,
+              h: dotR * 2,
               color: col,
               fill: 'solid',
               size: 's',
+              scale: ps,
             },
           })
           createdIds.push(dotId)
-          await animatePopBox(editor, dotId, { x: cx - 6, y: cy - 6, w: 12, h: 12 }, 150)
+          await animatePopBox(editor, dotId, { x: cx - dotR, y: cy - dotR, w: dotR * 2, h: dotR * 2 }, 150)
 
           if (pt.label) {
-            const lblY = cy - 28
+            const lblY = cy - sc(28)
             const lblId = createShapeId()
             editor.createShape({
               id: lblId,
               type: 'text',
-              x: cx + 10,
-              y: lblY + 10,
+              x: cx + sc(10),
+              y: lblY + sc(10),
               opacity: 0.05,
               meta,
               props: {
@@ -2270,16 +2320,17 @@ export async function executeDrawActions(
                 size: 's',
                 font: 'draw',
                 autoSize: false,
-                w: 160,
+                w: textW(sc(160)),
+                scale: ps,
                 textAlign: 'start',
               },
             })
             createdIds.push(lblId)
-            await animateSlideFade(editor, lblId, 'text', lblY, 130, 10)
+            await animateSlideFade(editor, lblId, 'text', lblY, 130, sc(10))
           }
         }
 
-        blockCursor = { x: originX, y: originY + cardH + 56 }
+        blockCursor = { x: originX, y: originY + cardH + sc(56) }
         finalizePaperAction()
         continue
       }
@@ -2287,9 +2338,10 @@ export async function executeDrawActions(
       if (action.type === 'callout_note' && (action.text || action.title)) {
         const fullText = [action.title, action.text].filter(Boolean).join('\n\n')
         const targetY = blockCursor.y
+        const noteSize = sc(220)
         focusBounds(
           editor,
-          { x: blockCursor.x, y: targetY, w: 220, h: 220 },
+          { x: blockCursor.x, y: targetY, w: noteSize, h: noteSize },
           300
         )
 
@@ -2307,6 +2359,7 @@ export async function executeDrawActions(
             font: 'draw',
             align: 'start',
             verticalAlign: 'middle',
+            scale: ps,
             richText: rich(fullText),
           },
         })
@@ -2314,7 +2367,7 @@ export async function executeDrawActions(
         await animateSlideFade(editor, noteId, 'note', targetY, 210, 16)
         blockCursor = {
           x: blockCursor.x,
-          y: getActualBottom(editor, noteId, targetY + 220) + 48,
+          y: getActualBottom(editor, noteId, targetY + noteSize) + sc(48),
         }
         finalizePaperAction()
         continue
