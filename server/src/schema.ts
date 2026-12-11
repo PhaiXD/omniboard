@@ -59,6 +59,7 @@ export const BoardSnapshotSchema = z.object({
   captureMode: z.string(),
   shapeCount: z.number(),
   shapes: z.array(ShapeSummarySchema).max(150),
+  preferChatExplanation: z.boolean().optional(),
 })
 
 export const HistoryMessageSchema = z.object({

@@ -248,7 +248,14 @@ ${input.message}`,
   })
 
   const firstPassMessages: OpenAIMessage[] = [
-    { role: 'system', content: buildSystemPrompt(input.mode, allowSearch) },
+    {
+      role: 'system',
+      content: buildSystemPrompt(
+        input.mode,
+        allowSearch,
+        Boolean(board?.preferChatExplanation)
+      ),
+    },
     ...historyMsgs,
     { role: 'user', content: userContent },
   ]
@@ -269,7 +276,14 @@ ${input.message}`,
   console.log(`[OmniBoard] Web search for "${query}" -> ${sources.length} sources`)
 
   const secondPassMessages: OpenAIMessage[] = [
-    { role: 'system', content: buildSystemPrompt(input.mode, false) },
+    {
+      role: 'system',
+      content: buildSystemPrompt(
+        input.mode,
+        false,
+        Boolean(board?.preferChatExplanation)
+      ),
+    },
     ...historyMsgs,
     { role: 'user', content: userContent },
     {

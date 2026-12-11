@@ -4,7 +4,12 @@ import type {
   CapturePreference,
   ShapeSummary,
 } from '../types/protocol'
-import { getActiveViewportPaperFrame, getPaperFrames } from './paperMode'
+import {
+  findContainingPaperFrame,
+  getActiveViewportPaperFrame,
+  getPaperFrames,
+} from './paperMode'
+import { hasClearBlankSpaceInFrame } from './pdfBlankSpace'
 
 const MAX_AUTO_BOARD_SPAN = 2600
 const MAX_IMAGE_DIM = 1280
@@ -326,11 +331,31 @@ export async function captureBoardForAI(
 
   const imageBase64 = await blobToBase64(exported.blob)
 
+  let preferChatExplanation = false
+  if (getPaperFrames(editor).length > 0) {
+    const activeFrame = selectedRegion
+      ? findContainingPaperFrame(editor, {
+          x: selectedRegion.x + selectedRegion.w / 2,
+          y: selectedRegion.y + selectedRegion.h / 2,
+        }) || getActiveViewportPaperFrame(editor)
+      : getActiveViewportPaperFrame(editor)
+
+    if (activeFrame) {
+      const hasSpace = await hasClearBlankSpaceInFrame(
+        editor,
+        activeFrame,
+        selectedRegion ? [selectedRegion] : []
+      )
+      preferChatExplanation = !hasSpace
+    }
+  }
+
   return {
     imageBase64,
     mimeType: 'image/png',
     captureMode: effectiveMode,
     shapeCount: shapes.length,
     shapes,
+    ...(preferChatExplanation ? { preferChatExplanation: true } : {}),
   }
 }

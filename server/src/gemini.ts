@@ -279,11 +279,12 @@ ${input.message}`,
   ]
 
   const allowSearch = input.webSearch !== false
+  const preferChat = Boolean(board?.preferChatExplanation)
   const firstPass = await callGeminiWithFallback(
     ai,
     models,
     contents,
-    buildSystemPrompt(input.mode, allowSearch),
+    buildSystemPrompt(input.mode, allowSearch, preferChat),
     allowSearch
   )
 
@@ -311,7 +312,7 @@ ${input.message}`,
     ai,
     models,
     secondPassContents,
-    buildSystemPrompt(input.mode, false),
+    buildSystemPrompt(input.mode, false, preferChat),
     false
   )
 

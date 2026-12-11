@@ -262,3 +262,118 @@ export function isRectBlankInInkGrid(
   const maxAllowed = Math.min(2, Math.floor(totalCells * 0.01))
   return occupiedCells <= maxAllowed
 }
+
+export function hasBlankRectOfSize(
+  grid: PageInkGrid,
+  minW: number,
+  minH: number,
+  marginCellsX = 2,
+  marginCellsY = 3
+): boolean {
+  const minCols = Math.max(1, Math.ceil(minW / grid.cellSize))
+  const minRows = Math.max(1, Math.ceil(minH / grid.cellSize))
+  const startC = marginCellsX
+  const endC = grid.cols - marginCellsX
+  const startR = marginCellsY
+  const endR = grid.rows - marginCellsY
+  if (endC - startC < minCols || endR - startR < minRows) {
+    return false
+  }
+
+  const stride = grid.cols + 1
+  const prefix = new Int32Array((grid.rows + 1) * stride)
+  for (let r = 0; r < grid.rows; r++) {
+    let rowSum = 0
+    for (let c = 0; c < grid.cols; c++) {
+      rowSum += grid.occupied[r * grid.cols + c] ? 1 : 0
+      prefix[(r + 1) * stride + (c + 1)] = prefix[r * stride + (c + 1)] + rowSum
+    }
+  }
+
+  const maxAllowed = Math.min(2, Math.floor(minCols * minRows * 0.01))
+  for (let r = startR; r <= endR - minRows; r++) {
+    for (let c = startC; c <= endC - minCols; c++) {
+      const r2 = r + minRows
+      const c2 = c + minCols
+      const sum =
+        prefix[r2 * stride + c2] -
+        prefix[r * stride + c2] -
+        prefix[r2 * stride + c] +
+        prefix[r * stride + c]
+      if (sum <= maxAllowed) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+export async function hasClearBlankSpaceInFrame(
+  editor: Editor,
+  frame: TLFrameShape,
+  extraObstacles: Array<{ x: number; y: number; w: number; h: number }> = [],
+  minW = 360,
+  minH = 220
+): Promise<boolean> {
+  const frameW = frame.props.w || PAPER_PAGE_W
+  const frameH = frame.props.h || PAPER_PAGE_H
+  const cols = Math.ceil(frameW / INK_GRID_CELL)
+  const rows = Math.ceil(frameH / INK_GRID_CELL)
+
+  const baseGrid = await getFrameInkGrid(editor, frame)
+  const occupied = baseGrid
+    ? new Uint8Array(baseGrid.occupied)
+    : new Uint8Array(cols * rows)
+
+  const fb = editor.getShapePageBounds(frame.id) ?? {
+    x: frame.x,
+    y: frame.y,
+    w: frameW,
+    h: frameH,
+  }
+
+  for (const cid of editor.getSortedChildIdsForParent(frame.id)) {
+    const s = editor.getShape(cid)
+    if (!s || s.meta?.isPaperTemplate || s.meta?.isImportedPage) continue
+    const b = editor.getShapePageBounds(cid)
+    if (b) {
+      markLocalRectOccupied(
+        occupied,
+        cols,
+        rows,
+        INK_GRID_CELL,
+        b.x - fb.x,
+        b.y - fb.y,
+        b.w,
+        b.h,
+        1
+      )
+    }
+  }
+
+  for (const ob of extraObstacles) {
+    markLocalRectOccupied(
+      occupied,
+      cols,
+      rows,
+      INK_GRID_CELL,
+      ob.x - fb.x,
+      ob.y - fb.y,
+      ob.w,
+      ob.h,
+      1
+    )
+  }
+
+  return hasBlankRectOfSize(
+    {
+      cellSize: INK_GRID_CELL,
+      cols,
+      rows,
+      occupied,
+    },
+    minW,
+    minH
+  )
+}

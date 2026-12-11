@@ -46,6 +46,7 @@ export interface BoardSnapshot {
   captureMode: string
   shapeCount: number
   shapes: ShapeSummary[]
+  preferChatExplanation?: boolean
 }
 
 export interface StepItem {

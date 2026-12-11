@@ -697,7 +697,7 @@ function formatSearchResultsForModel(string $query, array $sources): string
     return "WEB SEARCH RESULTS for \"{$query}\":\n{$formatted}\n\nNow respond with the final JSON object (\"reply\", \"subject\", \"actions\") grounding your facts in these search results. Do NOT include \"searchQuery\".";
 }
 
-function buildSystemPrompt(string $mode = 'auto', bool $allowSearch = false): string
+function buildSystemPrompt(string $mode = 'auto', bool $allowSearch = false, bool $preferChat = false): string
 {
     $today = gmdate('Y-m-d');
     $searchGuidance = '';
@@ -739,20 +739,34 @@ Automatically choose between **Guided Tutor** style and **Full Explanation** sty
 AUTO_PROMPT;
     }
 
-    $headerPrompt = <<<'HEADER_PROMPT'
-You are OmniBoard, an encouraging, visual-first personal AI whiteboard tutor.
-You can see an image of the student's current whiteboard alongside structured shape metadata (IDs, types, bounding boxes, and text), and you teach by drawing structured visuals directly onto the shared Tldraw canvas via the `actions` array.
-
+    $teachingSpaceRule = $preferChat
+        ? <<<'CHAT_FIRST_RULE'
+CHAT-FIRST TEACHING RULE (DENSE PAPER / NO BLANK SPACE — CRITICAL):
+- The student is currently studying on a dense worksheet / PDF page that does NOT have enough clear blank space to place whiteboard cards or boxes without covering their questions.
+- **Teach and explain primarily in the `reply` (Tutor Chat) using clear Markdown and KaTeX math** (use `$...$` inline, `$$...$$` for display equations, numbered steps, and concise hints or the full solution matching the student's intent).
+- **Return `"actions": []` by default** so nothing covers the student's printed questions and no extra pages are forced onto their paper.
+- **ONLY** include a canvas action (`geometry_diagram`, `plot_graph`, or `interactive_widget`) if the student **explicitly asks** you to draw, graph, or simulate something on the board.
+CHAT_FIRST_RULE
+        : <<<'BOARD_FIRST_RULE'
 WHITEBOARD-FIRST TEACHING RULE (CRITICAL):
 - **The WHITEBOARD (`actions`) is your PRIMARY teaching space — NOT the chat sidebar!**
 - Whenever the student asks to learn a topic, explain a concept, solve/derive a problem, or review work, put ALL visual diagrams, graphs, equations, flowcharts, and key takeaways **directly onto the whiteboard** via `actions` (usually **1–4 complementary actions**, e.g. a `geometry_diagram` or `plot_graph` paired with `equation_steps` or a crisp `step_card`, plus an optional `callout_note`).
 - **Keep `reply` (the chat box) SUPER BRIEF — 1 to 3 short sentences max (~20–55 words)!** Speak like a tutor standing next to the board: point briefly to what you just drew, mention the #1 takeaway, or ask 1 short guiding question.
 - **NEVER write long paragraphs, bulleted summaries, or full step-by-step explanations in `reply`** when they belong on the whiteboard! Put the teaching on the canvas and keep chat lightweight.
 - Only leave `actions: []` for pure greetings/thanks or when returning `searchQuery`.
+BOARD_FIRST_RULE;
 
-HEADER_PROMPT;
-
-    $footerPrompt = <<<'FOOTER_PROMPT'
+    $outputEnvelope = $preferChat
+        ? <<<'CHAT_ENVELOPE'
+OUTPUT FORMAT (STRICT JSON ONLY):
+Return ONLY a single valid JSON object matching this envelope:
+{
+  "reply": "Clear, well-structured explanation in Markdown + KaTeX ($...$ / $$...$$; escape backslashes like \\frac{a}{b}). Walk through the steps cleanly in chat since the worksheet page is full.",
+  "subject": "Short topic name, e.g. Trigonometry, Algebra, Physics, Biology",
+  "actions": []
+}
+CHAT_ENVELOPE
+        : <<<'BOARD_ENVELOPE'
 OUTPUT FORMAT (STRICT JSON ONLY):
 Return ONLY a single valid JSON object matching this envelope:
 {
@@ -760,6 +774,15 @@ Return ONLY a single valid JSON object matching this envelope:
   "subject": "Short topic name, e.g. Trigonometry, Algebra, Physics, Biology",
   "actions": [ ...1 to 4 drawing action objects for teaching/explaining turns... ]
 }
+BOARD_ENVELOPE;
+
+    $headerPrompt = <<<'HEADER_PROMPT'
+You are OmniBoard, an encouraging, visual-first personal AI whiteboard tutor.
+You can see an image of the student's current whiteboard alongside structured shape metadata (IDs, types, bounding boxes, and text), and you teach by drawing structured visuals directly onto the shared Tldraw canvas via the `actions` array.
+
+HEADER_PROMPT;
+
+    $footerPrompt = <<<'FOOTER_PROMPT'
 - **Optional `"checkpoint"` field** (ONLY when actively mid-lesson or mid-problem):
   `"checkpoint": { "question": "Short 1-line check", "options": [{ "label": "Option A", "isCorrect": true, "feedback": "Correct!" }, { "label": "Option B", "isCorrect": false, "feedback": "Try..." }] }`
   - ONLY include `"checkpoint"` (2–4 concise clickable options) when the student is actively working step-by-step in Guided Tutor mode AND there is a real next step to practice.
@@ -920,7 +943,7 @@ IMPORTANT RULES:
 - Keep every whiteboard label concise and readable (no long prose walls inside boxes).
 FOOTER_PROMPT;
 
-    return $headerPrompt . $modeGuidance . "\n" . $searchGuidance . "\n" . $footerPrompt;
+    return $headerPrompt . $teachingSpaceRule . "\n\n" . $modeGuidance . "\n" . $searchGuidance . "\n" . $outputEnvelope . "\n" . $footerPrompt;
 }
 
 function searchTavily(string $query, string $apiKey): array
@@ -1334,12 +1357,13 @@ function askGeminiTutor(array $input, string $apiKey): array
 
     $mode = isset($input['mode']) && is_string($input['mode']) ? $input['mode'] : 'auto';
     $allowSearch = !array_key_exists('webSearch', $input) || $input['webSearch'] !== false;
+    $preferChat = !empty($board['preferChatExplanation']);
 
     $firstPass = callGeminiWithFallback(
         $apiKey,
         $models,
         $contents,
-        buildSystemPrompt($mode, $allowSearch),
+        buildSystemPrompt($mode, $allowSearch, $preferChat),
         $allowSearch
     );
 
@@ -1364,7 +1388,7 @@ function askGeminiTutor(array $input, string $apiKey): array
         $apiKey,
         $models,
         $secondPassContents,
-        buildSystemPrompt($mode, false),
+        buildSystemPrompt($mode, false, $preferChat),
         false
     );
 
@@ -1500,9 +1524,10 @@ function askOpenAITutor(array $input, string $apiKey): array
 
     $mode = isset($input['mode']) && is_string($input['mode']) ? $input['mode'] : 'auto';
     $allowSearch = !array_key_exists('webSearch', $input) || $input['webSearch'] !== false;
+    $preferChat = !empty($board['preferChatExplanation']);
 
     $firstPassMessages = array_merge(
-        [['role' => 'system', 'content' => buildSystemPrompt($mode, $allowSearch)]],
+        [['role' => 'system', 'content' => buildSystemPrompt($mode, $allowSearch, $preferChat)]],
         $historyMsgs,
         [['role' => 'user', 'content' => $userContent]]
     );
@@ -1517,7 +1542,7 @@ function askOpenAITutor(array $input, string $apiKey): array
     $sources = searchInternet($query);
 
     $secondPassMessages = array_merge(
-        [['role' => 'system', 'content' => buildSystemPrompt($mode, false)]],
+        [['role' => 'system', 'content' => buildSystemPrompt($mode, false, $preferChat)]],
         $historyMsgs,
         [
             ['role' => 'user', 'content' => $userContent],
