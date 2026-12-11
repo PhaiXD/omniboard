@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Tldraw, type Editor, type TLShapeId } from 'tldraw'
+import {
+  Tldraw,
+  getSnapshot,
+  loadSnapshot,
+  type Editor,
+  type TLShapeId,
+} from 'tldraw'
 import { ApiKeyModal } from './components/ApiKeyModal'
 import { DockableTutorPanel } from './components/DockableTutorPanel'
 import { DraggableStylePanel } from './components/DraggableStylePanel'
@@ -46,6 +52,23 @@ import {
   focusShapes,
   getAIShapeIds,
 } from './lib/drawEngine'
+import {
+  GoogleDriveAuthError,
+  downloadDocumentSnapshotFromDrive,
+  ensureOmniBoardFolder,
+  listOmniBoardDriveFiles,
+  loadAutoCloudSync,
+  loadGoogleClientId,
+  loadGoogleDriveSession,
+  pullWorkspaceFromGoogleDrive,
+  saveAutoCloudSync,
+  saveGoogleClientId,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+  syncWorkspaceToGoogleDrive,
+  type DriveSyncFileInfo,
+  type GoogleDriveSession,
+} from './lib/googleDrive'
 import {
   appendImportedStudyPayload,
   applyImportedStudyPayload,
@@ -146,6 +169,7 @@ export default function App() {
   const isTouchDevice = deviceType !== 'desktop'
   const editorRef = useRef<Editor | null>(null)
   const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
+  const pendingCloudSnapshotRef = useRef<Map<string, unknown>>(new Map())
   const toastTimerRef = useRef<number | null>(null)
   const syncTimerRef = useRef<number | null>(null)
   const lastBrushRef = useRef<SelectedRegionBox | null>(null)
@@ -175,6 +199,25 @@ export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => loadInitialTheme())
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [libraryInitialTab, setLibraryInitialTab] = useState<'local' | 'cloud'>(
+    'local'
+  )
+  const [driveSession, setDriveSession] = useState<GoogleDriveSession | null>(
+    () => loadGoogleDriveSession()
+  )
+  const [driveClientId, setDriveClientId] = useState<string>(() =>
+    loadGoogleClientId()
+  )
+  const [driveSyncing, setDriveSyncing] = useState(false)
+  const [driveStatusText, setDriveStatusText] = useState<string | null>(null)
+  const [driveError, setDriveError] = useState<string | null>(null)
+  const [driveLastSyncedAt, setDriveLastSyncedAt] = useState<number | null>(
+    null
+  )
+  const [autoCloudSync, setAutoCloudSync] = useState<boolean>(() =>
+    loadAutoCloudSync()
+  )
+  const [driveFiles, setDriveFiles] = useState<DriveSyncFileInfo[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth >= 768
   )
@@ -236,7 +279,293 @@ export default function App() {
     window.addEventListener('resize', syncViewportHeight)
     window.visualViewport?.addEventListener('resize', syncViewportHeight)
     window.visualViewport?.addEventListener('scroll', syncViewportHeight)
+    // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
     return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
+  return () => {
       window.removeEventListener('resize', syncViewportHeight)
       window.visualViewport?.removeEventListener('resize', syncViewportHeight)
       window.visualViewport?.removeEventListener('scroll', syncViewportHeight)
@@ -261,7 +590,293 @@ export default function App() {
     }
     window.addEventListener('pointerup', clearTouchPointer)
     window.addEventListener('pointercancel', clearTouchPointer)
+    // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
     return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
+  return () => {
       window.removeEventListener('pointerup', clearTouchPointer)
       window.removeEventListener('pointercancel', clearTouchPointer)
     }
@@ -297,7 +912,293 @@ export default function App() {
   }, [chats, activeChatId])
 
   useEffect(() => {
+    // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
     return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
+  return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     }
   }, [])
@@ -351,7 +1252,12 @@ export default function App() {
 
   useEffect(() => {
     fetchHealth()
-      .then(setHealth)
+      .then((h) => {
+        setHealth(h)
+        if (h.googleDriveClientId) {
+          setDriveClientId((cur) => cur || h.googleDriveClientId || '')
+        }
+      })
       .catch(() => setHealth({ ok: false, hasApiKey: false, model: 'unknown' }))
   }, [])
 
@@ -422,7 +1328,293 @@ export default function App() {
       },
       { scope: 'session' }
     )
+    // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
     return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
+  return () => {
       unsubDoc()
       unsubSession()
       if (syncTimerRef.current !== null) {
@@ -448,7 +1640,293 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
+  return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectedRegion, selectedLassoPath])
 
   // Install Paper Mode guards so user ink & shapes stay strictly inside Paper pages
@@ -467,8 +1945,21 @@ export default function App() {
       editor.user.updateUserPreferences({ colorScheme: theme })
       setEditorReady(true)
 
+      const pendingCloudSnapshot = pendingCloudSnapshotRef.current.get(
+        activeDoc.id
+      )
       const pendingPayload = pendingImportRef.current.get(activeDoc.id)
-      if (pendingPayload) {
+      if (pendingCloudSnapshot) {
+        pendingCloudSnapshotRef.current.delete(activeDoc.id)
+        try {
+          loadSnapshot(
+            editor.store,
+            pendingCloudSnapshot as Parameters<typeof loadSnapshot>[1]
+          )
+        } catch (err) {
+          console.warn('[OmniBoard] Failed to apply cloud snapshot:', err)
+        }
+      } else if (pendingPayload) {
         pendingImportRef.current.delete(activeDoc.id)
         applyImportedStudyPayload(editor, pendingPayload)
       } else if (activeDoc.format === 'paper') {
@@ -1445,6 +2936,292 @@ export default function App() {
     [activeChatId]
   )
 
+  // Google Drive Cloud Sync handlers
+  const handleSaveDriveClientId = useCallback((id: string) => {
+    setDriveClientId(id)
+    saveGoogleClientId(id)
+    setDriveError(null)
+  }, [])
+
+  const handleSignInGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const effectiveId = (clientIdOverride ?? driveClientId).trim()
+      if (!effectiveId) {
+        setDriveError(
+          'Please enter your Google OAuth Web Client ID below before signing in.'
+        )
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      setDriveStatusText(null)
+      try {
+        const session = await signInWithGoogleDrive(effectiveId)
+        setDriveSession(session)
+        const folderId = await ensureOmniBoardFolder(session.accessToken)
+        const files = await listOmniBoardDriveFiles(session.accessToken, folderId)
+        setDriveFiles(files)
+        setDriveStatusText(
+          `Signed in to Google Drive as ${session.user.email}.`
+        )
+        showPaperNotice(`Signed in as ${session.user.email}`)
+      } catch (err) {
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in to Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [driveClientId, showPaperNotice]
+  )
+
+  const handleSignOutGoogleDrive = useCallback(() => {
+    signOutGoogleDrive(driveSession?.accessToken)
+    setDriveSession(null)
+    setDriveFiles([])
+    setDriveStatusText(null)
+    setDriveError(null)
+  }, [driveSession?.accessToken])
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled)
+    saveAutoCloudSync(enabled)
+  }, [])
+
+  const handleSyncToDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveStatusText(null)
+      setDriveError(
+        'Please sign in to Google Drive before syncing with the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    if (driveSyncing) return
+
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const editor = editorRef.current
+      const activeSnapshot = editor ? getSnapshot(editor.store) : undefined
+      const res = await syncWorkspaceToGoogleDrive(
+        driveSession.accessToken,
+        {
+          version: 1,
+          syncedAt: Date.now(),
+          folders,
+          documents,
+          activeDocId: activeDoc.id,
+          chats,
+          activeChatId,
+        },
+        activeSnapshot
+      )
+      setDriveLastSyncedAt(res.syncedAt)
+      setDriveFiles(res.files)
+      setDriveStatusText(
+        `Synced "${activeDoc.title}" and ${documents.length} workspace files to Google Drive.`
+      )
+      showPaperNotice('Synced to Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+        setLibraryInitialTab('cloud')
+        setLibraryOpen(true)
+      }
+      setDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to sync workspace to Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [
+    activeChatId,
+    activeDoc.id,
+    activeDoc.title,
+    chats,
+    documents,
+    driveSession,
+    driveSyncing,
+    folders,
+    showPaperNotice,
+  ])
+
+  const handlePullFromDrive = useCallback(async () => {
+    if (!driveSession) {
+      setDriveError(
+        'Please sign in to Google Drive first to pull cloud files.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    setDriveSyncing(true)
+    setDriveError(null)
+    try {
+      const { backup, files } = await pullWorkspaceFromGoogleDrive(
+        driveSession.accessToken
+      )
+      setDriveFiles(files)
+      if (!backup) {
+        setDriveStatusText(
+          'No OmniBoard workspace backup found on Google Drive yet.'
+        )
+        return
+      }
+      if (Array.isArray(backup.folders) && backup.folders.length > 0) {
+        setFolders(backup.folders)
+      }
+      if (Array.isArray(backup.documents) && backup.documents.length > 0) {
+        setDocuments(backup.documents)
+      }
+      if (Array.isArray(backup.chats)) {
+        setChats(backup.chats)
+        setActiveChatId(backup.activeChatId ?? backup.chats[0]?.id ?? null)
+      }
+
+      const targetDocId =
+        backup.activeDocId &&
+        backup.documents?.some((d) => d.id === backup.activeDocId)
+          ? backup.activeDocId
+          : backup.documents?.[0]?.id
+
+      if (targetDocId) {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          targetDocId
+        )
+        if (snap) {
+          if (targetDocId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(targetDocId, snap)
+            setEditorReady(false)
+            setActiveDocId(targetDocId)
+          }
+        }
+      }
+      setDriveLastSyncedAt(backup.syncedAt || Date.now())
+      setDriveStatusText('Restored workspace and latest board from Google Drive.')
+      showPaperNotice('Restored from Google Drive')
+    } catch (err) {
+      if (err instanceof GoogleDriveAuthError) {
+        setDriveSession(null)
+      }
+      setDriveError(
+        err instanceof Error ? err.message : 'Failed to pull from Google Drive.'
+      )
+    } finally {
+      setDriveSyncing(false)
+    }
+  }, [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus])
+
+  const handleOpenCloudDocument = useCallback(
+    async (docId: string) => {
+      if (!driveSession) {
+        setDriveError('Please sign in to Google Drive first.')
+        return
+      }
+      setDriveSyncing(true)
+      setDriveError(null)
+      try {
+        const snap = await downloadDocumentSnapshotFromDrive(
+          driveSession.accessToken,
+          docId
+        )
+        if (snap) {
+          if (docId === activeDoc.id && editorRef.current) {
+            loadSnapshot(
+              editorRef.current.store,
+              snap as Parameters<typeof loadSnapshot>[1]
+            )
+            syncBoardStatus()
+          } else {
+            pendingCloudSnapshotRef.current.set(docId, snap)
+            setEditorReady(false)
+            setActiveDocId(docId)
+          }
+          setLibraryOpen(false)
+          showPaperNotice('Loaded board from Google Drive')
+        } else {
+          setDriveError('That file snapshot was not found on Google Drive.')
+        }
+      } catch (err) {
+        if (err instanceof GoogleDriveAuthError) {
+          setDriveSession(null)
+        }
+        setDriveError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load document from Google Drive.'
+        )
+      } finally {
+        setDriveSyncing(false)
+      }
+    },
+    [activeDoc.id, driveSession, showPaperNotice, syncBoardStatus]
+  )
+
+  const handleCloudButtonClick = useCallback(() => {
+    if (!driveSession) {
+      setDriveError(null)
+      setDriveStatusText(
+        'Sign in with Google Drive to sync your boards and notebooks to the cloud.'
+      )
+      setLibraryInitialTab('cloud')
+      setLibraryOpen(true)
+      return
+    }
+    void handleSyncToDrive()
+  }, [driveSession, handleSyncToDrive])
+
+  // Load existing Drive file list on mount when session is already active
+  useEffect(() => {
+    if (!driveSession) return
+    let cancelled = false
+    ensureOmniBoardFolder(driveSession.accessToken)
+      .then((folderId) =>
+        listOmniBoardDriveFiles(driveSession.accessToken, folderId)
+      )
+      .then((files) => {
+        if (!cancelled) setDriveFiles(files)
+      })
+      .catch(() => {
+        // ignore initial background listing errors
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [driveSession])
+
+  // Debounced background auto-sync when enabled (8s idle debounce)
+  useEffect(() => {
+    if (!autoCloudSync || !driveSession || !editorReady) return
+    const timer = window.setTimeout(() => {
+      void handleSyncToDrive()
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoCloudSync,
+    driveSession,
+    editorReady,
+    folders,
+    documents,
+    chats,
+    activeDoc.updatedAt,
+    handleSyncToDrive,
+  ])
+
   return (
     <div className="flex h-full w-screen flex-col overflow-hidden bg-slate-100 dark:bg-slate-950">
       <TopBar
@@ -1455,7 +3232,10 @@ export default function App() {
         theme={theme}
         isGridMode={isGridMode}
         sidebarOpen={sidebarOpen}
-        onOpenLibrary={() => setLibraryOpen(true)}
+        onOpenLibrary={() => {
+          setLibraryInitialTab('local')
+          setLibraryOpen(true)
+        }}
         onToggleTheme={() =>
           setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
         }
@@ -1465,6 +3245,10 @@ export default function App() {
         onClearAI={handleClearAI}
         onOpenApiKey={() => setApiKeyModalOpen(true)}
         hasAIShapes={hasAIShapes}
+        driveConnected={Boolean(driveSession)}
+        driveSyncing={driveSyncing}
+        driveUserEmail={driveSession?.user.email}
+        onCloudSyncClick={handleCloudButtonClick}
       />
 
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1534,9 +3318,18 @@ export default function App() {
 
       <FileLibraryView
         open={libraryOpen}
+        initialStorageTab={libraryInitialTab}
         folders={folders}
         documents={documents}
         activeDocId={activeDoc.id}
+        driveSession={driveSession}
+        driveClientId={driveClientId}
+        driveSyncing={driveSyncing}
+        driveStatusText={driveStatusText}
+        driveError={driveError}
+        driveLastSyncedAt={driveLastSyncedAt}
+        autoCloudSync={autoCloudSync}
+        driveFiles={driveFiles}
         onClose={() => setLibraryOpen(false)}
         onSelectDocument={handleSelectDocument}
         onCreateDocument={handleCreateDocument}
@@ -1547,6 +3340,13 @@ export default function App() {
         onRenameFolder={handleRenameFolder}
         onDeleteFolder={handleDeleteFolder}
         onImportStudyFile={handleImportStudyFile}
+        onSaveDriveClientId={handleSaveDriveClientId}
+        onSignInGoogleDrive={handleSignInGoogleDrive}
+        onSignOutGoogleDrive={handleSignOutGoogleDrive}
+        onSyncToDrive={handleSyncToDrive}
+        onPullFromDrive={handlePullFromDrive}
+        onToggleAutoCloudSync={handleToggleAutoCloudSync}
+        onOpenCloudDocument={handleOpenCloudDocument}
       />
 
       <ApiKeyModal
