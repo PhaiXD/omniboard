@@ -18,15 +18,18 @@ const FUNCTIONS: Record<string, (v: number) => number> = {
   acos: Math.acos,
   atan: Math.atan,
   sqrt: Math.sqrt,
+  cbrt: Math.cbrt,
   abs: Math.abs,
   log: Math.log10,
   ln: Math.log,
   exp: Math.exp,
   floor: Math.floor,
   ceil: Math.ceil,
+  round: Math.round,
+  sign: Math.sign,
 }
 
-function tokenize(raw: string): Token[] {
+function tokenize(raw: string, extraParams?: Set<string>): Token[] {
   const s = raw
     .replace(/^y\s*=\s*/i, '')
     .replace(/^f\s*\(\s*x\s*\)\s*=\s*/i, '')
@@ -61,7 +64,20 @@ function tokenize(raw: string): Token[] {
       while (i < s.length && /[A-Za-z0-9_]/.test(s[i])) {
         ident += s[i++]
       }
-      tokens.push({ type: 'ident', value: ident.toLowerCase() })
+      const lower = ident.toLowerCase()
+      if (
+        lower.length > 1 &&
+        !(lower in FUNCTIONS) &&
+        !(lower in CONSTANTS) &&
+        !extraParams?.has(lower) &&
+        [...lower].every((c) => c === 'x' || Boolean(extraParams?.has(c)))
+      ) {
+        for (const c of lower) {
+          tokens.push({ type: 'ident', value: c })
+        }
+      } else {
+        tokens.push({ type: 'ident', value: lower })
+      }
       continue
     }
     if ('+-*/^'.includes(ch)) {
@@ -104,9 +120,9 @@ function tokenize(raw: string): Token[] {
   return withImplicit
 }
 
-type ExprNode = (x: number) => number
+type ExprNode = (vars: Record<string, number>) => number
 
-function buildAst(tokens: Token[]): ExprNode {
+function buildAst(tokens: Token[], extraParams?: Set<string>): ExprNode {
   let pos = 0
 
   const peek = () => tokens[pos]
@@ -118,7 +134,7 @@ function buildAst(tokens: Token[]): ExprNode {
       const op = (consume() as { value: string }).value
       const right = parseMulDiv()
       const prev = left
-      left = op === '+' ? (x) => prev(x) + right(x) : (x) => prev(x) - right(x)
+      left = op === '+' ? (v) => prev(v) + right(v) : (v) => prev(v) - right(v)
     }
     return left
   }
@@ -129,7 +145,7 @@ function buildAst(tokens: Token[]): ExprNode {
       const op = (consume() as { value: string }).value
       const right = parseUnary()
       const prev = left
-      left = op === '*' ? (x) => prev(x) * right(x) : (x) => prev(x) / right(x)
+      left = op === '*' ? (v) => prev(v) * right(v) : (v) => prev(v) / right(v)
     }
     return left
   }
@@ -138,7 +154,7 @@ function buildAst(tokens: Token[]): ExprNode {
     if (peek()?.type === 'op' && (peek() as { value: string }).value === '-') {
       consume()
       const inner = parseUnary()
-      return (x) => -inner(x)
+      return (v) => -inner(v)
     }
     if (peek()?.type === 'op' && (peek() as { value: string }).value === '+') {
       consume()
@@ -152,7 +168,7 @@ function buildAst(tokens: Token[]): ExprNode {
     if (peek()?.type === 'op' && (peek() as { value: string }).value === '^') {
       consume()
       const exp = parseUnary() // right-associative
-      return (x) => Math.pow(base(x), exp(x))
+      return (v) => Math.pow(base(v), exp(v))
     }
     return base
   }
@@ -179,8 +195,9 @@ function buildAst(tokens: Token[]): ExprNode {
 
     if (tok.type === 'ident') {
       consume()
-      if (tok.value === 'x') {
-        return (x) => x
+      if (tok.value === 'x' || extraParams?.has(tok.value)) {
+        const key = tok.value
+        return (v) => v[key] ?? 0
       }
       if (tok.value in CONSTANTS) {
         const val = CONSTANTS[tok.value]
@@ -195,10 +212,10 @@ function buildAst(tokens: Token[]): ExprNode {
             throw new Error('Missing closing parenthesis')
           }
           consume()
-          return (x) => fn(arg(x))
+          return (v) => fn(arg(v))
         }
         const arg = parsePrimary()
-        return (x) => fn(arg(x))
+        return (v) => fn(arg(v))
       }
       throw new Error(`Unknown identifier: ${tok.value}`)
     }
@@ -218,7 +235,30 @@ export function compileMathExpr(expr: string): ((x: number) => number) | null {
   try {
     const tokens = tokenize(expr)
     if (tokens.length === 0) return null
-    return buildAst(tokens)
+    const ast = buildAst(tokens)
+    return (x: number) => ast({ x })
+  } catch {
+    return null
+  }
+}
+
+export function compileParametricExpr(
+  expr: string,
+  paramNames: string[] = []
+): ((vars: Record<string, number>) => number) | null {
+  if (!expr || !expr.trim()) return null
+  try {
+    const paramSet = new Set(paramNames.map((p) => p.toLowerCase()))
+    const tokens = tokenize(expr, paramSet)
+    if (tokens.length === 0) return null
+    const ast = buildAst(tokens, paramSet)
+    return (vars: Record<string, number>) => {
+      const normalized: Record<string, number> = {}
+      for (const [k, v] of Object.entries(vars)) {
+        normalized[k.toLowerCase()] = v
+      }
+      return ast(normalized)
+    }
   } catch {
     return null
   }

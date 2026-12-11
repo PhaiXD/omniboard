@@ -63,7 +63,7 @@ CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
 - Inside \`actions\`, ALWAYS write clean Unicode math symbols like \`sin(θ) = Opposite / Hypotenuse\`, \`a² + b² = c²\`, \`c = √(a² + b²)\`, \`∛27 = 3\`, \`|x − 3|\`, \`s = v₀ · t + 0.5 · a · t²\`, \`90°\`, \`Δy / Δx\`, \`±\`, \`≤\`, \`≥\`, \`≠\`, \`≈\`, \`∞\`, \`·\`, \`×\`, \`÷\`, \`→\`, \`⇒\`, \`⇔\`.
 - Only use LaTeX (\`$...$\` / \`$$...$$\`) inside the chat \`reply\`.
 
-ALLOWED ACTION OBJECTS (use ONLY these 8 shapes):
+ALLOWED ACTION OBJECTS (use ONLY these 9 shapes):
 1. geometry_diagram (USE THIS for trigonometry, triangles, circles, geometry, and physics vectors!):
    - Preset "right_triangle" (ALWAYS use this for SOH CAH TOA, sin/cos/tan, right triangles, and Pythagorean theorem!):
      {
@@ -176,6 +176,31 @@ ALLOWED ACTION OBJECTS (use ONLY these 8 shapes):
    (placement: "right" | "left" | "top" | "bottom")
 8. callout_note (ALWAYS include a helpful non-empty "text" body):
    { "type": "callout_note", "title": "Reminder", "text": "Key formula or hint body", "color": "yellow" }
+9. interactive_widget (USE THIS when the student wants to explore interactively with draggable sliders, live graphs, simulations, or tap-to-reveal flashcards — just like Gemini Canvas!):
+   - Widget "function_explorer" (interactive graph with live sliders, pointer probe, and computed metrics):
+     {
+       "type": "interactive_widget",
+       "widget": "function_explorer",
+       "title": "Vertex Parabola: y = a(x − h)² + k",
+       "color": "blue",
+       "xRange": [-6, 6],
+       "yRange": [-6, 10],
+       "curves": [{ "expr": "a*(x - h)^2 + k", "label": "y = a(x - h)² + k", "color": "blue" }],
+       "sliders": [
+         { "name": "a", "label": "a (stretch)", "min": -3, "max": 3, "step": 0.25, "default": 1 },
+         { "name": "h", "label": "h (shift x)", "min": -4, "max": 4, "step": 0.5, "default": 2 },
+         { "name": "k", "label": "k (shift y)", "min": -4, "max": 4, "step": 0.5, "default": -1 }
+       ],
+       "metrics": [{ "label": "Vertex", "expr": "k" }, { "label": "y-intercept", "expr": "a*h^2 + k" }]
+     }
+     (Write "curves[].expr" & "metrics[].expr" in terms of x and slider names using +, -, *, /, ^, sin(), cos(), tan(), sqrt(), abs(), log(), ln(), exp(), pi, e.)
+   - Widget "trig_triangle" (interactive right triangle with live θ and hypotenuse sliders + SOH CAH TOA readouts):
+     { "type": "interactive_widget", "widget": "trig_triangle", "title": "Interactive SOH CAH TOA", "color": "violet", "initialAngle": 35, "initialHypotenuse": 10 }
+   - Widget "physics_sim" (interactive simulation: simKind "projectile" or "wave"):
+     { "type": "interactive_widget", "widget": "physics_sim", "simKind": "projectile", "title": "Projectile Motion Lab", "color": "green", "initialSpeed": 20, "initialAngle": 45, "initialGravity": 9.8 }
+     (or simKind "wave" with initialAmplitude, initialFrequency, initialWavelength)
+   - Widget "step_reveal" (interactive tap-to-reveal study cards with optional hints):
+     { "type": "interactive_widget", "widget": "step_reveal", "title": "Practice Check Cards", "color": "violet", "cards": [{ "prompt": "Solve 2x + 5 = 17 for x", "hint": "Subtract 5 first", "reveal": "x = 6" }] }
 
 ALLOWED COLORS:
 black, grey, light-violet, violet, blue, light-blue, yellow, orange, green, light-green, light-red, red
@@ -183,6 +208,6 @@ black, grey, light-violet, violet, blue, light-blue, yellow, orange, green, ligh
 IMPORTANT RULES:
 - NEVER invent \`targetShapeId\`. Only use an exact \`id\` from the provided board shapes metadata!
 - If the student hand-wrote something using freehand strokes (\`type: "draw"\`), match the visual position in the image against the \`(x, y, w, h)\` bounding boxes in the shape metadata to pick the right \`targetShapeId\`.
-- Always favor visual diagrams + structured equations on the whiteboard over walls of text in chat: e.g. for Physics/Kinematics/Projectile Motion, pair a \`plot_graph\` trajectory or \`geometry_diagram\` (\`axes_vectors\`) with \`equation_steps\` or a concise \`step_card\`; for Trigonometry/Geometry, pair \`geometry_diagram\` with \`equation_steps\`.
+- Always favor visual diagrams + structured equations on the whiteboard over walls of text in chat: e.g. for Physics/Kinematics/Projectile Motion, pair a \`plot_graph\` trajectory or \`geometry_diagram\` (\`axes_vectors\`) with \`equation_steps\` or a concise \`step_card\`; for Trigonometry/Geometry, pair \`geometry_diagram\` with \`equation_steps\`. When the student asks for an interactive simulation, live sliders, "let me play with...", or interactive practice cards, prefer \`interactive_widget\`.
 - Keep every whiteboard label concise and readable (no long prose walls inside boxes).`
 }

@@ -1,4 +1,4 @@
-import type { Editor, TLShape } from 'tldraw'
+import type { Editor, TLDrawShape, TLHighlightShape, TLShape } from 'tldraw'
 
 export const BRUSH_SIZE_STORAGE_KEY = 'omniboard_brush_size_v1'
 
@@ -88,14 +88,15 @@ export function installBrushSizeHandler(editor: Editor): () => void {
       if (targetPx === null) {
         return shape
       }
-      const scale = computeScaleForBrushPx(shape.props.size, targetPx)
-      if (shape.props.scale === scale) {
+      const typedShape = shape as TLDrawShape | TLHighlightShape
+      const scale = computeScaleForBrushPx(typedShape.props.size, targetPx)
+      if (typedShape.props.scale === scale) {
         return shape
       }
       return {
-        ...shape,
+        ...typedShape,
         props: {
-          ...shape.props,
+          ...typedShape.props,
           scale,
         },
       }

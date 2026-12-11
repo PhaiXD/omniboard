@@ -132,6 +132,34 @@ export interface Checkpoint {
   options: CheckpointOption[]
 }
 
+export type InteractiveWidgetKind =
+  | 'function_explorer'
+  | 'trig_triangle'
+  | 'physics_sim'
+  | 'step_reveal'
+
+export interface InteractiveSlider {
+  name: string
+  label?: string
+  min: number
+  max: number
+  step?: number
+  default: number
+  unit?: string
+}
+
+export interface InteractiveMetric {
+  label: string
+  expr: string
+  unit?: string
+}
+
+export interface InteractiveRevealCard {
+  prompt: string
+  reveal: string
+  hint?: string
+}
+
 export interface DrawAction {
   type:
     | 'highlight_shape'
@@ -142,6 +170,7 @@ export interface DrawAction {
     | 'plot_graph'
     | 'flowchart'
     | 'callout_note'
+    | 'interactive_widget'
   targetShapeId?: string
   placement?: 'right' | 'left' | 'top' | 'bottom'
   label?: string
@@ -172,6 +201,18 @@ export interface DrawAction {
   yRange?: [number, number]
   curves?: GraphCurve[]
   plotPoints?: GraphPoint[]
+  widget?: InteractiveWidgetKind
+  sliders?: InteractiveSlider[]
+  metrics?: InteractiveMetric[]
+  cards?: InteractiveRevealCard[]
+  simKind?: 'projectile' | 'wave'
+  initialAngle?: number
+  initialHypotenuse?: number
+  initialSpeed?: number
+  initialGravity?: number
+  initialAmplitude?: number
+  initialFrequency?: number
+  initialWavelength?: number
 }
 
 export interface SearchSource {

@@ -149,6 +149,28 @@ export const GraphPointSchema = z.object({
   color: SafeColorSchema.optional(),
 })
 
+export const InteractiveSliderSchema = z.object({
+  name: z.string(),
+  label: z.string().optional(),
+  min: z.number(),
+  max: z.number(),
+  step: z.number().optional(),
+  default: z.number(),
+  unit: z.string().optional(),
+})
+
+export const InteractiveMetricSchema = z.object({
+  label: z.string(),
+  expr: z.string(),
+  unit: z.string().optional(),
+})
+
+export const InteractiveRevealCardSchema = z.object({
+  prompt: z.string(),
+  reveal: z.string(),
+  hint: z.string().optional(),
+})
+
 export const DrawActionSchema = z.object({
   type: z.enum([
     'highlight_shape',
@@ -159,6 +181,7 @@ export const DrawActionSchema = z.object({
     'plot_graph',
     'flowchart',
     'callout_note',
+    'interactive_widget',
   ]),
   targetShapeId: z.string().optional(),
   placement: z.enum(['right', 'left', 'top', 'bottom']).catch('right').optional(),
@@ -193,6 +216,21 @@ export const DrawActionSchema = z.object({
   yRange: z.tuple([z.number(), z.number()]).optional(),
   curves: z.array(GraphCurveSchema).optional(),
   plotPoints: z.array(GraphPointSchema).optional(),
+  widget: z
+    .enum(['function_explorer', 'trig_triangle', 'physics_sim', 'step_reveal'])
+    .catch('function_explorer')
+    .optional(),
+  sliders: z.array(InteractiveSliderSchema).max(6).optional(),
+  metrics: z.array(InteractiveMetricSchema).max(6).optional(),
+  cards: z.array(InteractiveRevealCardSchema).max(8).optional(),
+  simKind: z.enum(['projectile', 'wave']).catch('projectile').optional(),
+  initialAngle: z.number().optional(),
+  initialHypotenuse: z.number().optional(),
+  initialSpeed: z.number().optional(),
+  initialGravity: z.number().optional(),
+  initialAmplitude: z.number().optional(),
+  initialFrequency: z.number().optional(),
+  initialWavelength: z.number().optional(),
 })
 
 export const CheckpointOptionSchema = z.object({
