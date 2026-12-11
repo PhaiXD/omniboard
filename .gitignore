@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-directadmin/
+directadmin-php/config.php
 .env
 .env.local
 *.log

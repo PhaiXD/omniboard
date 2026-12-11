@@ -111,9 +111,35 @@ function resolveActiveHex(
   return { sharedColorId, activeColor }
 }
 
+function useIsBrushContext(): {
+  showBrushSlider: boolean
+  hideSizePresets: boolean
+} {
+  const editor = useEditor()
+  return useValue(
+    'omniboard-brush-context',
+    () => {
+      const inBrushTool = editor.isInAny('draw', 'highlight')
+      const selected = editor.getSelectedShapes()
+      const hasSelectedBrush = selected.some(
+        (s) => s.type === 'draw' || s.type === 'highlight'
+      )
+      const onlyBrushSelected =
+        selected.length > 0 &&
+        selected.every((s) => s.type === 'draw' || s.type === 'highlight')
+      return {
+        showBrushSlider: inBrushTool || hasSelectedBrush,
+        hideSizePresets: inBrushTool || onlyBrushSelected,
+      }
+    },
+    [editor]
+  )
+}
+
 export function DraggableStylePanel(props: TLUiStylePanelProps) {
   const styles = useRelevantStyles()
   const isDarkMode = useIsDarkMode()
+  const { showBrushSlider, hideSizePresets } = useIsBrushContext()
 
   if (props.isMobile) {
     if (!styles) return null
@@ -124,7 +150,9 @@ export function DraggableStylePanel(props: TLUiStylePanelProps) {
       sizeStyle?.type === 'shared' ? String(sizeStyle.value) : undefined
 
     return (
-      <div className="[&_[data-testid='style.panel']>.tlui-toolbar]:hidden">
+      <div
+        className={`omniboard-style-panel ${hideSizePresets ? 'omniboard-hide-size-picker' : ''}`}
+      >
         <DefaultStylePanel {...props}>
           <CustomizableColorPalette
             activeColorId={sharedColorId}
@@ -134,7 +162,7 @@ export function DraggableStylePanel(props: TLUiStylePanelProps) {
           <DefaultStylePanelContent styles={styles} />
           <BrushSizeSlider
             sizeKey={sharedSizeKey}
-            hasSizeStyle={sizeStyle !== undefined}
+            show={sizeStyle !== undefined && showBrushSlider}
             activeColor={activeColor}
           />
         </DefaultStylePanel>
@@ -412,53 +440,19 @@ function CustomizableColorPalette({
 
 function BrushSizeSlider({
   sizeKey,
-  hasSizeStyle,
+  show,
   activeColor,
 }: {
   sizeKey?: string
-  hasSizeStyle: boolean
+  show: boolean
   activeColor: string
 }) {
   const editor = useEditor()
-  const isDrawContext = useValue(
-    'omniboard-brush-slider-visible',
-    () =>
-      editor.isInAny('draw', 'highlight') ||
-      editor
-        .getSelectedShapes()
-        .some((s) => s.type === 'draw' || s.type === 'highlight'),
-    [editor]
-  )
-
   const effectiveSizeKey = sizeKey || 'm'
   const [brushPx, setBrushPx] = useState<number>(
     () =>
       getCustomBrushSizePx() ?? STROKE_BASE_BY_SIZE[effectiveSizeKey] ?? 4.5
   )
-  const prevSizeKeyRef = useRef<string | undefined>(sizeKey)
-
-  // Sync slider back to preset when user taps S/M/L/XL buttons
-  useEffect(() => {
-    if (sizeKey && sizeKey !== prevSizeKeyRef.current) {
-      prevSizeKeyRef.current = sizeKey
-      const presetPx = STROKE_BASE_BY_SIZE[sizeKey] ?? 4.5
-      setCustomBrushSizePx(null)
-      setBrushPx(presetPx)
-
-      const selectedDraw = editor
-        .getSelectedShapes()
-        .filter((s) => s.type === 'draw' || s.type === 'highlight')
-      if (selectedDraw.length > 0) {
-        editor.updateShapes(
-          selectedDraw.map((s) => ({
-            id: s.id,
-            type: s.type,
-            props: { scale: 1 },
-          }))
-        )
-      }
-    }
-  }, [editor, sizeKey])
 
   const handleBrushChange = useCallback(
     (nextPx: number) => {
@@ -486,7 +480,7 @@ function BrushSizeSlider({
     [editor]
   )
 
-  if (!hasSizeStyle || !isDrawContext) return null
+  if (!show) return null
 
   const dotDiameter = Math.max(4, Math.min(20, brushPx))
 
@@ -530,6 +524,7 @@ function BrushSizeSlider({
 function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
   const styles = useRelevantStyles()
   const isDarkMode = useIsDarkMode()
+  const { showBrushSlider, hideSizePresets } = useIsBrushContext()
   const wrapperRef = useRef<HTMLDivElement>(null)
 
   const [panelState, setPanelState] = useState<StylePanelState>(() =>
@@ -725,8 +720,8 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       }
       className={
         pos
-          ? "pointer-events-auto max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0 [&_[data-testid='style.panel']>.tlui-toolbar]:hidden"
-          : "pointer-events-auto relative m-2 max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0 [&_[data-testid='style.panel']>.tlui-toolbar]:hidden"
+          ? `omniboard-style-panel ${hideSizePresets ? 'omniboard-hide-size-picker' : ''} pointer-events-auto max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0`
+          : `omniboard-style-panel ${hideSizePresets ? 'omniboard-hide-size-picker' : ''} pointer-events-auto relative m-2 max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0`
       }
     >
       {!open ? (
@@ -785,7 +780,7 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
           <DefaultStylePanelContent styles={styles} />
           <BrushSizeSlider
             sizeKey={sharedSizeKey}
-            hasSizeStyle={sizeStyle !== undefined}
+            show={sizeStyle !== undefined && showBrushSlider}
             activeColor={activeColor}
           />
         </DefaultStylePanel>

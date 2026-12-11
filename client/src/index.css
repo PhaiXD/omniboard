@@ -99,3 +99,24 @@ body,
 .omniboard-paper-mode .tl-frame-heading {
   display: none !important;
 }
+
+/* Hide Tldraw's built-in default color grid (replaced by OmniBoard's customizable Colors palette) */
+.omniboard-style-panel [data-testid='style.panel'] > .tlui-toolbar-container,
+.omniboard-style-panel [data-testid='style.color'] {
+  display: none !important;
+}
+
+/* Hide Tldraw's S / M / L / XL size buttons when the continuous Brush size slider is active */
+.omniboard-style-panel.omniboard-hide-size-picker
+  .tlui-toolbar-container:has([data-testid='style.size']),
+.omniboard-style-panel.omniboard-hide-size-picker [data-testid='style.size'] {
+  display: none !important;
+}
+
+/* Collapse empty section when size was the only control inside (e.g. Highlight tool) */
+.omniboard-style-panel.omniboard-hide-size-picker
+  .tlui-style-panel__section:has(
+    > .tlui-toolbar-container:only-child > [data-testid='style.size']
+  ) {
+  display: none !important;
+}

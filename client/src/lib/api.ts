@@ -6,6 +6,17 @@ import type {
   TutorResponse,
 } from '../types/protocol'
 
+const API_BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined)?.trim() || '/api'
+
+function buildApiUrl(endpoint: string): string {
+  const clean = endpoint.replace(/^\/+/, '')
+  if (API_BASE.includes('?')) {
+    return `${API_BASE}${encodeURIComponent(clean)}`
+  }
+  return `${API_BASE.replace(/\/+$/, '')}/${clean}`
+}
+
 export class ApiError extends Error {
   code?: string
   status: number
@@ -18,7 +29,7 @@ export class ApiError extends Error {
 }
 
 export async function fetchHealth(): Promise<HealthStatus> {
-  const res = await fetch('/api/health')
+  const res = await fetch(buildApiUrl('health'))
   if (!res.ok) {
     throw new ApiError('Failed to check backend health', res.status)
   }
@@ -36,7 +47,7 @@ export async function verifyApiKey(payload: {
     headers['x-ai-api-key'] = payload.apiKey.trim()
   }
 
-  const res = await fetch('/api/verify-key', {
+  const res = await fetch(buildApiUrl('verify-key'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ provider: payload.provider }),
@@ -69,7 +80,7 @@ export async function sendTutorMessage(payload: {
   }
 
   const { apiKey: _omitted, ...body } = payload
-  const res = await fetch('/api/tutor', {
+  const res = await fetch(buildApiUrl('tutor'), {
     method: 'POST',
     headers,
     body: JSON.stringify(body),

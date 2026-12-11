@@ -1,0 +1,24 @@
+DirectoryIndex index.html
+Options -Indexes
+
+# Block direct HTTP download of configuration or secret files
+<FilesMatch "^(config(\.example)?\.php|\.env(\..*)?|\.htaccess)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Ensure ES module scripts and PDF.js .mjs worker serve with JavaScript MIME type
+<IfModule mod_mime.c>
+  AddType text/javascript .mjs
+  AddType text/javascript .js
+</IfModule>
+
+# Preserve custom x-ai-api-key header under Apache CGI / FastCGI / PHP-FPM
+<IfModule mod_setenvif.c>
+  SetEnvIfNoCase ^X-AI-Api-Key$ ^(.*)$ HTTP_X_AI_API_KEY=$1
+</IfModule>
