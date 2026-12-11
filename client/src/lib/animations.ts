@@ -13,6 +13,18 @@ const easeOutBack = (t: number) => {
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2)
 }
 
+function pagePointToParentSpace(
+  editor: Editor,
+  id: TLShapeId,
+  pt: { x: number; y: number }
+): { x: number; y: number } {
+  const shape = editor.getShape(id)
+  if (!shape) return pt
+  const parent = editor.getShape(shape.parentId)
+  if (!parent) return pt
+  return editor.getPointInShapeSpace(parent, pt)
+}
+
 function runTween(
   editor: Editor,
   id: TLShapeId,
@@ -64,8 +76,12 @@ export function animatePopBox(
   target: { x: number; y: number; w: number; h: number },
   durationMs = 230
 ): Promise<void> {
-  const cx = target.x + target.w / 2
-  const cy = target.y + target.h / 2
+  const localOrigin = pagePointToParentSpace(editor, id, {
+    x: target.x,
+    y: target.y,
+  })
+  const cx = localOrigin.x + target.w / 2
+  const cy = localOrigin.y + target.h / 2
 
   return runTween(editor, id, durationMs, (rawT) => {
     const s = 0.86 + 0.14 * easeOutBack(rawT)
@@ -152,9 +168,13 @@ export function animateSlideFade(
   durationMs = 200,
   offsetY = 14
 ): Promise<void> {
+  const localTargetY = pagePointToParentSpace(editor, id, {
+    x: 0,
+    y: targetY,
+  }).y
   return runTween(editor, id, durationMs, (rawT) => {
     const p = easeOutCubic(rawT)
-    const y = targetY + (1 - p) * offsetY
+    const y = localTargetY + (1 - p) * offsetY
     const opacity = clamp01(0.05 + 0.95 * p)
 
     editor.updateShape({

@@ -35,7 +35,11 @@ export function getPaperFrames(editor: Editor): TLFrameShape[] {
       frames.push(shape as TLFrameShape)
     }
   }
-  return frames.sort((a, b) => a.y - b.y)
+  return frames.sort(
+    (a, b) =>
+      (editor.getShapePageBounds(a.id)?.y ?? a.y) -
+      (editor.getShapePageBounds(b.id)?.y ?? b.y)
+  )
 }
 
 export function findContainingPaperFrame(
@@ -110,6 +114,7 @@ function buildPaperFrameAndLines(
   // Ruled/grid lines are rendered in pure CSS on .tl-frame (zero extra canvas shapes).
   editor.createShape({
     id: frameId,
+    parentId: editor.getCurrentPageId(),
     type: 'frame',
     x: 0,
     y: y0,
@@ -212,18 +217,39 @@ export function ensurePaperPages(
     }
   }
 
-  // Heal previously saved paper frames that had isLocked: true (which blocks child drawing)
-  const lockedFrames = getPaperFrames(editor).filter((f) => f.isLocked)
-  if (lockedFrames.length > 0) {
-    runPaperSystemMutation(editor, () => {
-      editor.updateShapes(
-        lockedFrames.map((f) => ({
-          id: f.id,
-          type: 'frame' as const,
-          isLocked: false,
-        }))
-      )
+  // Heal previously saved paper frames that had isLocked: true or nested inside another frame
+  const pageId = editor.getCurrentPageId()
+  const currentFrames = getPaperFrames(editor)
+  const hasNestedFrames = currentFrames.some((f) => f.parentId !== pageId)
+  if (hasNestedFrames) {
+    const healed = [...currentFrames].sort((a, b) => {
+      const pa =
+        typeof a.meta?.pageNumber === 'number'
+          ? a.meta.pageNumber
+          : Number.MAX_SAFE_INTEGER
+      const pb =
+        typeof b.meta?.pageNumber === 'number'
+          ? b.meta.pageNumber
+          : Number.MAX_SAFE_INTEGER
+      return pa - pb
     })
+    runPaperSystemMutation(editor, () => {
+      renumberFramesAndChildren(editor, healed)
+      editor.sendToBack(healed.map((f) => f.id))
+    })
+  } else {
+    const lockedFrames = currentFrames.filter((f) => f.isLocked)
+    if (lockedFrames.length > 0) {
+      runPaperSystemMutation(editor, () => {
+        editor.updateShapes(
+          lockedFrames.map((f) => ({
+            id: f.id,
+            type: 'frame' as const,
+            isLocked: false,
+          }))
+        )
+      })
+    }
   }
 
   const existingPages = new Set<number>()
@@ -281,6 +307,14 @@ function renumberFramesAndChildren(
   editor: Editor,
   orderedFrames: TLFrameShape[]
 ): void {
+  const pageId = editor.getCurrentPageId()
+  const nestedFrameIds = orderedFrames
+    .filter((f) => f.parentId !== pageId)
+    .map((f) => f.id)
+  if (nestedFrameIds.length > 0) {
+    editor.reparentShapes(nestedFrameIds, pageId)
+  }
+
   const updates: Array<Parameters<Editor['updateShapes']>[0][number]> = []
 
   for (let i = 0; i < orderedFrames.length; i++) {
@@ -343,8 +377,8 @@ export function insertPaperPageAfter(
     const before = frames.filter((_, idx) => idx + 1 <= afterPageNumber)
     const after = frames.filter((_, idx) => idx + 1 > afterPageNumber)
 
-    // Create new frame initially at target Y slot
-    const newFrame = buildPaperFrameAndLines(editor, newPageNum, paperStyle)
+    // Create new frame directly on page below the target slot after shifting/ordering
+    const newFrame = buildPaperFrameAndLines(editor, frames.length + 1, paperStyle)
     newFrameId = newFrame.id
 
     const ordered = [...before, newFrame, ...after]

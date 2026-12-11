@@ -390,11 +390,19 @@ async function findSmartPaperAnchor(
   onEnsurePaperPages?.(newTotal)
   const updatedFrames = getPaperFrames(editor)
   const insertedFrame =
-    updatedFrames[Math.min(targetIdx + 1, updatedFrames.length - 1)] || null
+    updatedFrames.find((f) => f.meta?.pageNumber === targetPageNum + 1) ||
+    updatedFrames[Math.min(targetIdx + 1, updatedFrames.length - 1)] ||
+    null
   if (insertedFrame) {
+    const fb = editor.getShapePageBounds(insertedFrame.id) ?? {
+      x: insertedFrame.x,
+      y: insertedFrame.y,
+      w: insertedFrame.props.w,
+      h: insertedFrame.props.h,
+    }
     return {
-      x: insertedFrame.x + PAPER_MARGIN_X,
-      y: insertedFrame.y + 44,
+      x: fb.x + PAPER_MARGIN_X,
+      y: fb.y + 44,
       frame: insertedFrame,
     }
   }
@@ -411,23 +419,42 @@ function clampAndReparentActionInFrame(
   targetFrame: TLFrameShape | null
 ): void {
   if (actionIds.length === 0 || getPaperFrames(editor).length === 0) return
-  const b = computeCombinedBounds(editor, actionIds)
-  if (!b) return
+  const initialBounds = computeCombinedBounds(editor, actionIds)
+  if (!initialBounds) return
 
   const frame =
     targetFrame ||
     findContainingPaperFrame(editor, {
-      x: b.x + b.w / 2,
-      y: b.y + b.h / 2,
+      x: initialBounds.x + initialBounds.w / 2,
+      y: initialBounds.y + initialBounds.h / 2,
     }) ||
     getActiveViewportPaperFrame(editor) ||
     getPaperFrames(editor)[0]
   if (!frame) return
 
-  const minLeft = frame.x + 18
-  const maxRight = frame.x + frame.props.w - 18
-  const minTop = frame.y + 24
-  const maxBottom = frame.y + frame.props.h - 20
+  const unparented = actionIds.filter((id) => {
+    const s = editor.getShape(id)
+    return s && s.parentId !== frame.id
+  })
+  if (unparented.length > 0) {
+    runPaperSystemMutation(editor, () => {
+      editor.reparentShapes(unparented, frame.id)
+    })
+  }
+
+  const b = computeCombinedBounds(editor, actionIds)
+  if (!b) return
+  const fb = editor.getShapePageBounds(frame.id) ?? {
+    x: frame.x,
+    y: frame.y,
+    w: frame.props.w,
+    h: frame.props.h,
+  }
+
+  const minLeft = fb.x + 18
+  const maxRight = fb.x + fb.w - 18
+  const minTop = fb.y + 24
+  const maxBottom = fb.y + fb.h - 20
 
   let dx = 0
   if (b.x + b.w > maxRight) {
@@ -460,16 +487,6 @@ function clampAndReparentActionInFrame(
     if (updates.length > 0) {
       editor.updateShapes(updates)
     }
-  }
-
-  const unparented = actionIds.filter((id) => {
-    const s = editor.getShape(id)
-    return s && s.parentId !== frame.id
-  })
-  if (unparented.length > 0) {
-    runPaperSystemMutation(editor, () => {
-      editor.reparentShapes(unparented, frame.id)
-    })
   }
 }
 
