@@ -34,6 +34,11 @@ import {
   reparentShapesIntoPaperPages,
   runPaperSystemMutation,
 } from './paperMode'
+import {
+  getFrameInkGrid,
+  isRectBlankInInkGrid,
+  type PageInkGrid,
+} from './pdfBlankSpace'
 
 const AI_META_TAG = 'omniboard-ai'
 const PAPER_MARGIN_X = 28
@@ -156,8 +161,8 @@ function estimateActionDimensions(
     case 'equation_steps': {
       const count = Math.max(1, action.lines?.length || 2)
       return {
-        w: capW(isPaperMode ? 600 : 640),
-        h: Math.min(760, 96 + count * 64),
+        w: capW(isPaperMode ? 560 : 640),
+        h: Math.min(760, 110 + count * 74),
       }
     }
     case 'flowchart': {
@@ -193,8 +198,13 @@ function estimateActionDimensions(
               : 390 + sliderExtra
       return { w: capW(560), h: Math.min(680, baseH) }
     }
-    case 'callout_note':
-      return { w: capW(220), h: 220 }
+    case 'callout_note': {
+      const textLen = (action.title?.length || 0) + (action.text?.length || 0)
+      return {
+        w: capW(220),
+        h: Math.max(200, Math.min(340, 140 + Math.ceil(textLen / 18) * 26)),
+      }
+    }
     default:
       return { w: capW(420), h: 260 }
   }
@@ -206,7 +216,8 @@ function findNonOverlappingSlotInFrame(
   estW: number,
   estH: number,
   preferredAnchor?: RectBox | null,
-  viewportFocusRect?: RectBox | null
+  viewportFocusRect?: RectBox | null,
+  inkGrid?: PageInkGrid | null
 ): { x: number; y: number } | null {
   const safeW = Math.min(estW, frame.props.w - PAPER_MARGIN_X * 2)
   const minX = frame.x + PAPER_MARGIN_X
@@ -226,7 +237,13 @@ function findNonOverlappingSlotInFrame(
     ) {
       return false
     }
-    return !obstacles.some((ob) => boxesOverlap(cand, ob, 14))
+    if (obstacles.some((ob) => boxesOverlap(cand, ob, 14))) {
+      return false
+    }
+    if (inkGrid && !isRectBlankInInkGrid(inkGrid, frame, cand)) {
+      return false
+    }
+    return true
   }
 
   // 1. Check spots right around the student's question/selection first
@@ -236,6 +253,7 @@ function findNonOverlappingSlotInFrame(
       // Directly below the question
       { x: clampX(preferredAnchor.x), y: preferredAnchor.y + preferredAnchor.h + 18 },
       { x: minX, y: preferredAnchor.y + preferredAnchor.h + 18 },
+      { x: maxX, y: preferredAnchor.y + preferredAnchor.h + 18 },
       // To the right of the question
       { x: preferredAnchor.x + preferredAnchor.w + 18, y: alignedY },
       // To the left of the question
@@ -243,6 +261,7 @@ function findNonOverlappingSlotInFrame(
       // Directly above the question
       { x: clampX(preferredAnchor.x), y: preferredAnchor.y - estH - 18 },
       { x: minX, y: preferredAnchor.y - estH - 18 },
+      { x: maxX, y: preferredAnchor.y - estH - 18 },
     ]
     for (const c of aroundCandidates) {
       if (fits({ x: c.x, y: c.y, w: safeW, h: estH })) {
@@ -264,13 +283,18 @@ function findNonOverlappingSlotInFrame(
     : viewportFocusRect
       ? viewportFocusRect.x + Math.max(0, Math.round((viewportFocusRect.w - safeW) / 2))
       : minX
-  const xCandidates = Array.from(
-    new Set([
-      clampX(focusX),
-      minX,
-      Math.max(minX, Math.round((minX + maxX) / 2)),
-    ])
-  )
+  const baseXCandidates = [
+    clampX(focusX),
+    minX,
+    maxX,
+    Math.max(minX, Math.round((minX + maxX) / 2)),
+  ]
+  if (inkGrid) {
+    for (let sx = minX; sx <= maxX; sx += 40) {
+      baseXCandidates.push(sx)
+    }
+  }
+  const xCandidates = Array.from(new Set(baseXCandidates))
 
   const maxSpan = Math.max(centerY - minY, maxY - centerY)
   for (let delta = 0; delta <= maxSpan + 28; delta += 28) {
@@ -292,7 +316,7 @@ function findNonOverlappingSlotInFrame(
   return null
 }
 
-function findSmartPaperAnchor(
+async function findSmartPaperAnchor(
   editor: Editor,
   preferredAnchor: RectBox | null,
   viewportFocusRect: RectBox | null,
@@ -301,7 +325,7 @@ function findSmartPaperAnchor(
   extraObstacles: RectBox[],
   paperStyle: PaperStyle,
   onEnsurePaperPages?: (minPages: number) => void
-): { x: number; y: number; frame: TLFrameShape | null } {
+): Promise<{ x: number; y: number; frame: TLFrameShape | null }> {
   const frames = getPaperFrames(editor)
   if (frames.length === 0) {
     return { x: PAPER_MARGIN_X, y: 64, frame: null }
@@ -323,13 +347,16 @@ function findSmartPaperAnchor(
     ...(preferredAnchor ? [preferredAnchor] : []),
   ]
 
+  const targetInkGrid = await getFrameInkGrid(editor, targetFrame)
+
   const slot = findNonOverlappingSlotInFrame(
     targetFrame,
     baseObstacles,
     estW,
     estH,
     preferredAnchor,
-    viewportFocusRect
+    viewportFocusRect,
+    targetInkGrid
   )
   if (slot) return { ...slot, frame: targetFrame }
 
@@ -351,6 +378,7 @@ function findSmartPaperAnchor(
       nextObstacles,
       estW,
       estH,
+      null,
       null,
       null
     )
@@ -538,6 +566,7 @@ export async function executeDrawActions(
     ? { x: PAPER_MARGIN_X, y: 64 }
     : getTurnAnchor(editor)
   let currentAnchorHint: RectBox | null = opts.anchorBounds ?? null
+  let continuationFrame: TLFrameShape | null = null
   const viewportFocusRect: RectBox | null = opts.viewportFocusRect ?? null
   const turnObstacles: RectBox[] = opts.anchorBounds
     ? [{ ...opts.anchorBounds }]
@@ -552,10 +581,10 @@ export async function executeDrawActions(
     let actionTargetFrame: TLFrameShape | null = null
     if (isPaperMode && !isTargetedOverlay) {
       const est = estimateActionDimensions(action, true)
-      const anchorSlot = findSmartPaperAnchor(
+      const anchorSlot = await findSmartPaperAnchor(
         editor,
         currentAnchorHint,
-        viewportFocusRect,
+        continuationFrame ? null : viewportFocusRect,
         est.w,
         est.h,
         turnObstacles,
@@ -564,6 +593,12 @@ export async function executeDrawActions(
       )
       blockCursor = { x: anchorSlot.x, y: anchorSlot.y }
       actionTargetFrame = anchorSlot.frame
+      if (
+        anchorSlot.frame &&
+        !frameHasImportedBackground(editor, anchorSlot.frame.id)
+      ) {
+        continuationFrame = anchorSlot.frame
+      }
     }
 
     const finalizePaperAction = () => {
@@ -674,6 +709,7 @@ export async function executeDrawActions(
 
         let boxX = targetBounds.x + targetBounds.w + gap
         let boxY = targetBounds.y
+        let drawConnectingArrow = true
 
         if (isPaperMode) {
           actionTargetFrame =
@@ -683,25 +719,40 @@ export async function executeDrawActions(
             }) || getActiveViewportPaperFrame(editor)
 
           if (actionTargetFrame) {
+            const frameInkGrid = await getFrameInkGrid(editor, actionTargetFrame)
             const fMinX = actionTargetFrame.x + 20
             const fMaxX = actionTargetFrame.x + actionTargetFrame.props.w - 20 - boxW
             const fMinY = actionTargetFrame.y + 32
             const fMaxY = actionTargetFrame.y + actionTargetFrame.props.h - 24 - boxH
-            const clampBox = (x: number, y: number) => ({
-              x: Math.min(fMaxX, Math.max(fMinX, x)),
-              y: Math.min(fMaxY, Math.max(fMinY, y)),
-            })
             const fitsFrame = (x: number, y: number) =>
               x >= fMinX - 2 &&
               x <= fMaxX + 2 &&
               y >= fMinY - 2 &&
               y <= fMaxY + 2 &&
-              !turnObstacles.some((ob) => boxesOverlap({ x, y, w: boxW, h: boxH }, ob, 10))
+              !turnObstacles.some((ob) =>
+                boxesOverlap({ x, y, w: boxW, h: boxH }, ob, 10)
+              ) &&
+              (!frameInkGrid ||
+                isRectBlankInInkGrid(frameInkGrid, actionTargetFrame!, {
+                  x,
+                  y,
+                  w: boxW,
+                  h: boxH,
+                }))
 
-            const bySide: Record<'right' | 'left' | 'bottom' | 'top', { x: number; y: number }> = {
-              right: { x: targetBounds.x + targetBounds.w + gap, y: targetBounds.y },
+            const bySide: Record<
+              'right' | 'left' | 'bottom' | 'top',
+              { x: number; y: number }
+            > = {
+              right: {
+                x: targetBounds.x + targetBounds.w + gap,
+                y: targetBounds.y,
+              },
               left: { x: targetBounds.x - boxW - gap, y: targetBounds.y },
-              bottom: { x: targetBounds.x, y: targetBounds.y + targetBounds.h + gap },
+              bottom: {
+                x: targetBounds.x,
+                y: targetBounds.y + targetBounds.h + gap,
+              },
               top: { x: targetBounds.x, y: targetBounds.y - boxH - gap },
             }
             const sideOrder: Array<'right' | 'left' | 'bottom' | 'top'> = [
@@ -720,7 +771,24 @@ export async function executeDrawActions(
               }
             }
             if (!picked) {
-              picked = clampBox(bySide[placement].x, bySide[placement].y)
+              const blankSlot = await findSmartPaperAnchor(
+                editor,
+                currentAnchorHint || targetBounds,
+                continuationFrame ? null : viewportFocusRect,
+                boxW,
+                boxH,
+                turnObstacles,
+                paperStyle,
+                opts.onEnsurePaperPages
+              )
+              if (
+                blankSlot.frame &&
+                blankSlot.frame.id !== actionTargetFrame.id
+              ) {
+                drawConnectingArrow = false
+              }
+              actionTargetFrame = blankSlot.frame || actionTargetFrame
+              picked = { x: blankSlot.x, y: blankSlot.y }
             }
             boxX = picked.x
             boxY = picked.y
@@ -803,25 +871,27 @@ export async function executeDrawActions(
 
         const dx = endPt.x - startPt.x
         const dy = endPt.y - startPt.y
-        const arrowId = createShapeId()
-        editor.createShape({
-          id: arrowId,
-          type: 'arrow',
-          x: startPt.x,
-          y: startPt.y,
-          opacity: 0.25,
-          meta,
-          props: {
-            color,
-            size: 'm',
-            dash: 'draw',
-            start: { x: 0, y: 0 },
-            end: { x: dx * 0.05, y: dy * 0.05 },
-            arrowheadEnd: 'arrow',
-          },
-        })
-        createdIds.push(arrowId)
-        await animateStrokeDraw(editor, arrowId, dx, dy, 210)
+        if (drawConnectingArrow) {
+          const arrowId = createShapeId()
+          editor.createShape({
+            id: arrowId,
+            type: 'arrow',
+            x: startPt.x,
+            y: startPt.y,
+            opacity: 0.25,
+            meta,
+            props: {
+              color,
+              size: 'm',
+              dash: 'draw',
+              start: { x: 0, y: 0 },
+              end: { x: dx * 0.05, y: dy * 0.05 },
+              arrowheadEnd: 'arrow',
+            },
+          })
+          createdIds.push(arrowId)
+          await animateStrokeDraw(editor, arrowId, dx, dy, 210)
+        }
 
         finalizePaperAction()
         continue
@@ -1133,7 +1203,7 @@ export async function executeDrawActions(
         const padY = 22
 
         if (isPaperMode) {
-          const paperEqMaxW = Math.min(600, PAPER_MAX_W)
+          const paperEqMaxW = Math.min(560, PAPER_MAX_W)
           const fixedW = padX * 2 + opW + noteGap
           const maxFlexW = Math.max(280, paperEqMaxW - fixedW)
           const totalFlexW = lhsW + rhsW + noteW

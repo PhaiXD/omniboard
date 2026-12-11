@@ -37,6 +37,11 @@ function runTween(
       try {
         editor.run(() => onFrame(rawT), { history: 'ignore' })
       } catch {
+        try {
+          editor.run(() => onFrame(1), { history: 'ignore' })
+        } catch {
+          // ignore
+        }
         resolve()
         return
       }

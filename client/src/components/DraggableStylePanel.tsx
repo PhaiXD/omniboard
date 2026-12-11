@@ -111,6 +111,8 @@ function resolveActiveHex(
   return { sharedColorId, activeColor }
 }
 
+const SIZE_PRESET_TYPES = new Set(['text', 'note', 'geo', 'arrow', 'line'])
+
 function useIsBrushContext(): {
   showBrushSlider: boolean
   hideSizePresets: boolean
@@ -120,16 +122,23 @@ function useIsBrushContext(): {
     'omniboard-brush-context',
     () => {
       const inBrushTool = editor.isInAny('draw', 'highlight')
+      const inSizePresetTool = editor.isInAny(
+        'text',
+        'note',
+        'geo',
+        'arrow',
+        'line'
+      )
       const selected = editor.getSelectedShapes()
       const hasSelectedBrush = selected.some(
         (s) => s.type === 'draw' || s.type === 'highlight'
       )
-      const onlyBrushSelected =
-        selected.length > 0 &&
-        selected.every((s) => s.type === 'draw' || s.type === 'highlight')
+      const hasSelectedSizePresetShape = selected.some((s) =>
+        SIZE_PRESET_TYPES.has(s.type)
+      )
       return {
         showBrushSlider: inBrushTool || hasSelectedBrush,
-        hideSizePresets: inBrushTool || onlyBrushSelected,
+        hideSizePresets: !(inSizePresetTool || hasSelectedSizePresetShape),
       }
     },
     [editor]
