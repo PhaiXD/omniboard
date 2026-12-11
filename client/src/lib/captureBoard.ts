@@ -43,6 +43,20 @@ function extractTextFromRichText(node: unknown): string {
 
 function extractShapeText(shape: TLShape): string | undefined {
   const props = shape.props as Record<string, unknown>
+  if (shape.type === 'interactive_widget' && typeof props.configJson === 'string') {
+    try {
+      const cfg = JSON.parse(props.configJson) as {
+        widget?: string
+        title?: string
+      }
+      return `[Interactive ${cfg.widget || 'widget'}] ${cfg.title || 'Widget'}`.slice(
+        0,
+        240
+      )
+    } catch {
+      return '[Interactive Widget]'
+    }
+  }
   if (props.richText) {
     const text = extractTextFromRichText(props.richText).trim()
     if (text) return text.slice(0, 240)

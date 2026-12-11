@@ -52,7 +52,8 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: 'photosynthesis',
     label: 'Demo: Photosynthesis Flowchart',
-    prompt: 'Draw a flowchart of photosynthesis (and annotate my board if anything is drawn).',
+    prompt:
+      'Draw a flowchart of photosynthesis (and annotate my board if anything is drawn).',
     buildResponse: (editor) => {
       const existingIds = [...editor.getCurrentPageShapeIds()]
       const firstUserShapeId = existingIds.find((id) => {
@@ -66,11 +67,36 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
           title: 'Photosynthesis Overview',
           direction: 'TB',
           nodes: [
-            { id: 'inputs', label: 'Sunlight + H₂O + CO₂', shape: 'ellipse', color: 'light-blue' },
-            { id: 'chloro', label: 'Chloroplast\n(Chlorophyll)', shape: 'rectangle', color: 'green' },
-            { id: 'light_rxn', label: 'Light Reactions\n(ATP + NADPH)', shape: 'rectangle', color: 'yellow' },
-            { id: 'calvin', label: 'Calvin Cycle\n(Fix CO₂)', shape: 'diamond', color: 'violet' },
-            { id: 'outputs', label: 'Glucose + O₂', shape: 'ellipse', color: 'light-green' },
+            {
+              id: 'inputs',
+              label: 'Sunlight + H₂O + CO₂',
+              shape: 'ellipse',
+              color: 'light-blue',
+            },
+            {
+              id: 'chloro',
+              label: 'Chloroplast\n(Chlorophyll)',
+              shape: 'rectangle',
+              color: 'green',
+            },
+            {
+              id: 'light_rxn',
+              label: 'Light Reactions\n(ATP + NADPH)',
+              shape: 'rectangle',
+              color: 'yellow',
+            },
+            {
+              id: 'calvin',
+              label: 'Calvin Cycle\n(Fix CO₂)',
+              shape: 'diamond',
+              color: 'violet',
+            },
+            {
+              id: 'outputs',
+              label: 'Glucose + O₂',
+              shape: 'ellipse',
+              color: 'light-green',
+            },
           ],
           edges: [
             { from: 'inputs', to: 'chloro', label: 'absorbed by' },
@@ -101,7 +127,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
         subject: 'Biology',
         reply: firstUserShapeId
           ? "I highlighted your work on the board and laid out the **Photosynthesis** cycle next to it (`Light Reactions` → `Calvin Cycle`). Which stage produces the oxygen gas $O_2$?"
-          : "I drew a **Photosynthesis** flowchart on the board showing how sunlight, water, and $CO_2$ flow through the **Light Reactions** and **Calvin Cycle** to produce glucose and $O_2$.",
+          : 'I drew a **Photosynthesis** flowchart on the board showing how sunlight, water, and $CO_2$ flow through the **Light Reactions** and **Calvin Cycle** to produce glucose and $O_2$.',
         actions,
       }
     },
@@ -175,17 +201,20 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
         },
       ],
       checkpoint: {
-        question: 'Based on symmetry between roots x = 1 and x = 3, where is the vertex?',
+        question:
+          'Based on symmetry between roots x = 1 and x = 3, where is the vertex?',
         options: [
           {
             label: '(2, -1)',
             isCorrect: true,
-            feedback: 'Spot on! Midpoint x = (1 + 3)/2 = 2, and y = 2² - 4(2) + 3 = -1.',
+            feedback:
+              'Spot on! Midpoint x = (1 + 3)/2 = 2, and y = 2² - 4(2) + 3 = -1.',
           },
           {
             label: '(0, 3)',
             isCorrect: false,
-            feedback: '(0, 3) is the y-intercept, not the lowest turning point.',
+            feedback:
+              '(0, 3) is the y-intercept, not the lowest turning point.',
           },
           {
             label: '(2, 0)',
@@ -194,6 +223,85 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
           },
         ],
       },
+    }),
+  },
+  {
+    id: 'interactive-parabola',
+    label: 'Demo: Interactive Parabola',
+    prompt:
+      'Give me an interactive parabola explorer with sliders so I can see how a, h, and k change the graph.',
+    buildResponse: () => ({
+      subject: 'Algebra · Interactive Lab',
+      reply:
+        'I added an **Interactive Parabola Lab** onto your board! Drag the `a`, `h`, and `k` sliders (or hit Play) to bend and shift $$y = a(x - h)^2 + k$$ in real time, and touch the graph to probe any $(x, y)$ point.',
+      actions: [
+        {
+          type: 'interactive_widget',
+          widget: 'function_explorer',
+          title: 'Parabola Explorer: y = a(x − h)² + k',
+          color: 'blue',
+          xRange: [-6, 6],
+          yRange: [-5, 9],
+          curves: [
+            {
+              expr: 'a*(x - h)^2 + k',
+              label: 'y = a(x − h)² + k',
+              color: 'blue',
+            },
+          ],
+          sliders: [
+            {
+              name: 'a',
+              label: 'a (stretch)',
+              min: -3,
+              max: 3,
+              step: 0.25,
+              default: 1,
+            },
+            {
+              name: 'h',
+              label: 'h (shift x)',
+              min: -4,
+              max: 4,
+              step: 0.5,
+              default: 2,
+            },
+            {
+              name: 'k',
+              label: 'k (shift y)',
+              min: -4,
+              max: 4,
+              step: 0.5,
+              default: -1,
+            },
+          ],
+          metrics: [
+            { label: 'Vertex y', expr: 'k' },
+            { label: 'y-intercept', expr: 'a*h^2 + k' },
+          ],
+        },
+      ],
+    }),
+  },
+  {
+    id: 'interactive-trig',
+    label: 'Demo: Interactive Trig',
+    prompt:
+      'Give me an interactive right triangle so I can play with angle θ and see SOH CAH TOA update live.',
+    buildResponse: () => ({
+      subject: 'Trigonometry · Interactive Lab',
+      reply:
+        'Try dragging the **Angle `θ`** and **Hypotenuse** sliders on the triangle card (or tap `30°`, `45°`, `60°`) to watch `sin(θ)`, `cos(θ)`, and `tan(θ)` update live!',
+      actions: [
+        {
+          type: 'interactive_widget',
+          widget: 'trig_triangle',
+          title: 'Interactive SOH CAH TOA Explorer',
+          color: 'violet',
+          initialAngle: 35,
+          initialHypotenuse: 10,
+        },
+      ],
     }),
   },
 ]

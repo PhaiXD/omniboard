@@ -1,4 +1,5 @@
 import {
+  Cloud,
   Crosshair,
   Eraser,
   FileText,
@@ -6,6 +7,7 @@ import {
   Grid3x3,
   Infinity as InfinityIcon,
   KeyRound,
+  Loader2,
   Moon,
   PanelRightClose,
   PanelRightOpen,
@@ -35,6 +37,10 @@ interface TopBarProps {
   onClearAI: () => void
   onOpenApiKey: () => void
   hasAIShapes: boolean
+  driveConnected?: boolean
+  driveSyncing?: boolean
+  driveUserEmail?: string
+  onCloudSyncClick?: () => void
 }
 
 export function TopBar({
@@ -53,6 +59,10 @@ export function TopBar({
   onClearAI,
   onOpenApiKey,
   hasAIShapes,
+  driveConnected = false,
+  driveSyncing = false,
+  driveUserEmail,
+  onCloudSyncClick,
 }: TopBarProps) {
   const isOpenAI = aiSettings.provider === 'openai'
   const providerName = isOpenAI ? 'OpenAI' : 'Gemini'
@@ -162,6 +172,40 @@ export function TopBar({
           <KeyRound className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">API Key</span>
         </button>
+
+        {onCloudSyncClick && (
+          <button
+            type="button"
+            onClick={onCloudSyncClick}
+            disabled={driveSyncing}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition disabled:opacity-60 ${
+              driveConnected
+                ? 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/60 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-700 dark:hover:bg-sky-950/40 dark:hover:text-sky-300'
+            }`}
+            title={
+              driveConnected
+                ? `Synced with Google Drive (${driveUserEmail || 'Connected'}) — click to sync now`
+                : 'Sign in to Google Drive to sync with cloud'
+            }
+          >
+            {driveSyncing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600 dark:text-sky-400" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {driveSyncing
+                ? 'Syncing...'
+                : driveConnected
+                  ? 'Sync'
+                  : 'Cloud'}
+            </span>
+            {driveConnected && !driveSyncing && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

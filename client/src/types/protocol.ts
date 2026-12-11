@@ -301,4 +301,5 @@ export interface HealthStatus {
     gemini: ProviderHealthInfo
     openai: ProviderHealthInfo
   }
+  googleDriveClientId?: string
 }

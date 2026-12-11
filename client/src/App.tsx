@@ -68,6 +68,7 @@ import {
   createFolderRecord,
   localWorkspaceStorage,
 } from './lib/storage'
+import { InteractiveWidgetShapeUtil } from './shapes/InteractiveWidgetShapeUtil'
 import type {
   AISettings,
   AppTheme,
@@ -130,6 +131,7 @@ const TLDRAW_COMPONENTS = {
   InFrontOfTheCanvas: PaperOverlayHost,
   StylePanel: DraggableStylePanel,
 }
+const CUSTOM_SHAPE_UTILS = [InteractiveWidgetShapeUtil]
 
 function loadInitialTheme(): AppTheme {
   try {
@@ -1483,6 +1485,7 @@ export default function App() {
               onMount={handleMount}
               persistenceKey={`omniboard-doc-${activeDoc.id}`}
               components={TLDRAW_COMPONENTS}
+              shapeUtils={CUSTOM_SHAPE_UTILS}
             />
           </PaperOverlayContext.Provider>
 

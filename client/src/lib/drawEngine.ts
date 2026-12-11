@@ -8,6 +8,7 @@ import {
   type TLShapeId,
 } from 'tldraw'
 import type { DrawAction, PaperStyle, TldrawColor } from '../types/protocol'
+import { createInteractiveWidgetShape } from '../shapes/InteractiveWidgetShapeUtil'
 import {
   animateCurveDraw,
   animateHighlightSweep,
@@ -165,6 +166,26 @@ function estimateActionDimensions(
       return { w: capW(action.preset === 'right_triangle' ? 620 : 540), h: 400 }
     case 'plot_graph':
       return { w: capW(580), h: 440 }
+    case 'interactive_widget': {
+      const widget = action.widget || 'function_explorer'
+      const sliderExtra =
+        widget === 'function_explorer'
+          ? Math.max(0, (action.sliders?.length || 2) - 2) * 28
+          : 0
+      const cardExtra =
+        widget === 'step_reveal'
+          ? Math.max(0, (action.cards?.length || 3) - 2) * 58
+          : 0
+      const baseH =
+        widget === 'trig_triangle'
+          ? 425
+          : widget === 'physics_sim'
+            ? 435
+            : widget === 'step_reveal'
+              ? 280 + cardExtra
+              : 390 + sliderExtra
+      return { w: capW(560), h: Math.min(680, baseH) }
+    }
     case 'callout_note':
       return { w: capW(220), h: 220 }
     default:
@@ -2079,6 +2100,63 @@ export async function executeDrawActions(
           x: blockCursor.x,
           y: getActualBottom(editor, noteId, targetY + 220) + 48,
         }
+        finalizePaperAction()
+        continue
+      }
+
+      if (action.type === 'interactive_widget') {
+        const widget = action.widget || 'function_explorer'
+        const est = estimateActionDimensions(action, isPaperMode)
+        const cardW = isPaperMode ? Math.min(est.w, PAPER_MAX_W) : 560
+        const cardH = est.h
+        const originX = blockCursor.x
+        const originY = blockCursor.y
+
+        focusBounds(
+          editor,
+          { x: originX, y: originY, w: cardW, h: cardH },
+          320
+        )
+
+        const widgetId = createShapeId()
+        const shapePartial = createInteractiveWidgetShape({
+          id: widgetId as ReturnType<typeof createShapeId> & { __brand?: never },
+          x: originX,
+          y: originY,
+          w: cardW,
+          h: cardH,
+          meta,
+          config: {
+            widget,
+            title:
+              action.title?.trim() ||
+              (widget === 'trig_triangle'
+                ? 'Interactive SOH CAH TOA'
+                : widget === 'physics_sim'
+                  ? 'Interactive Physics Lab'
+                  : widget === 'step_reveal'
+                    ? 'Interactive Study Cards'
+                    : 'Interactive Function Explorer'),
+            color: action.color,
+            xRange: action.xRange,
+            yRange: action.yRange,
+            curves: action.curves,
+            sliders: action.sliders,
+            metrics: action.metrics,
+            cards: action.cards,
+            simKind: action.simKind,
+            initialAngle: action.initialAngle,
+            initialHypotenuse: action.initialHypotenuse,
+            initialSpeed: action.initialSpeed,
+            initialGravity: action.initialGravity,
+            initialAmplitude: action.initialAmplitude,
+            initialFrequency: action.initialFrequency,
+            initialWavelength: action.initialWavelength,
+          },
+        })
+        editor.createShape(shapePartial)
+        createdIds.push(widgetId)
+        blockCursor = { x: originX, y: originY + cardH + 56 }
         finalizePaperAction()
       }
     } catch (err) {

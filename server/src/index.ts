@@ -66,6 +66,7 @@ app.get('/api/health', (_req, res) => {
     hasApiKey: providers.gemini.hasEnvKey || providers.openai.hasEnvKey,
     model: providers.gemini.defaultModel,
     providers,
+    googleDriveClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
   })
 })
 
