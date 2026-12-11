@@ -1,23 +1,44 @@
-import { GripHorizontal, Palette, Pencil, Plus, X } from 'lucide-react'
+import {
+  GripHorizontal,
+  Palette,
+  Pencil,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   DefaultColorStyle,
+  DefaultSizeStyle,
   DefaultStylePanel,
   DefaultStylePanelContent,
   getDefaultColorTheme,
   useEditor,
   useIsDarkMode,
   useRelevantStyles,
+  useValue,
   type TLDefaultColorStyle,
   type TLUiStylePanelProps,
 } from 'tldraw'
 import {
+  MAX_BRUSH_PX,
+  MIN_BRUSH_PX,
+  STEP_BRUSH_PX,
+  STROKE_BASE_BY_SIZE,
+  computeScaleForBrushPx,
+  getCustomBrushSizePx,
+  setCustomBrushSizePx,
+} from '../lib/brushSize'
+import {
   customColorIdToHex,
   hexToCustomColorId,
-  loadCustomColors,
+  loadColorPalette,
   normalizeHex,
   registerCustomColorInPalette,
-  saveCustomColors,
+  resetColorPalette,
+  resolveSwatchHex,
+  saveColorPalette,
+  type PaletteSwatch,
 } from '../lib/customColors'
 
 const STORAGE_KEY = 'omniboard_style_panel_v1'
@@ -71,58 +92,93 @@ function loadStylePanelState(): StylePanelState {
   }
 }
 
+function resolveActiveHex(
+  styles: NonNullable<ReturnType<typeof useRelevantStyles>>,
+  isDarkMode: boolean
+): { sharedColorId: string | undefined; activeColor: string } {
+  const colorStyle = styles.get(DefaultColorStyle)
+  const colorTheme = getDefaultColorTheme({ isDarkMode }) as unknown as Record<
+    string,
+    { solid?: string }
+  >
+  const sharedColorId =
+    colorStyle?.type === 'shared' ? String(colorStyle.value) : undefined
+  const activeColor =
+    (sharedColorId &&
+      (colorTheme[sharedColorId]?.solid || customColorIdToHex(sharedColorId))) ||
+    colorTheme.black?.solid ||
+    '#1d1d1d'
+  return { sharedColorId, activeColor }
+}
+
 export function DraggableStylePanel(props: TLUiStylePanelProps) {
   const styles = useRelevantStyles()
+  const isDarkMode = useIsDarkMode()
 
   if (props.isMobile) {
     if (!styles) return null
+    const colorStyle = styles.get(DefaultColorStyle)
+    const sizeStyle = styles.get(DefaultSizeStyle)
+    const { sharedColorId, activeColor } = resolveActiveHex(styles, isDarkMode)
+    const sharedSizeKey =
+      sizeStyle?.type === 'shared' ? String(sizeStyle.value) : undefined
+
     return (
-      <DefaultStylePanel {...props}>
-        <DefaultStylePanelContent styles={styles} />
-        <CustomColorsSection
-          activeColorId={
-            styles.get(DefaultColorStyle)?.type === 'shared'
-              ? (styles.get(DefaultColorStyle) as { type: 'shared'; value: string })
-                  .value
-              : undefined
-          }
-          show={styles.get(DefaultColorStyle) !== undefined}
-        />
-      </DefaultStylePanel>
+      <div className="[&_[data-testid='style.panel']>.tlui-toolbar]:hidden">
+        <DefaultStylePanel {...props}>
+          <CustomizableColorPalette
+            activeColorId={sharedColorId}
+            isDarkMode={isDarkMode}
+            show={colorStyle !== undefined}
+          />
+          <DefaultStylePanelContent styles={styles} />
+          <BrushSizeSlider
+            sizeKey={sharedSizeKey}
+            hasSizeStyle={sizeStyle !== undefined}
+            activeColor={activeColor}
+          />
+        </DefaultStylePanel>
+      </div>
     )
   }
 
   return <DesktopDraggableStylePanel {...props} />
 }
 
-function CustomColorsSection({
+function CustomizableColorPalette({
   activeColorId,
+  isDarkMode,
   show,
 }: {
   activeColorId?: string
+  isDarkMode: boolean
   show: boolean
 }) {
   const editor = useEditor()
-  const [customColors, setCustomColors] = useState<string[]>(() =>
-    loadCustomColors()
+  const [swatches, setSwatches] = useState<PaletteSwatch[]>(() =>
+    loadColorPalette()
   )
   const [pickerOpen, setPickerOpen] = useState(false)
   const [editMode, setEditMode] = useState(false)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [draftHex, setDraftHex] = useState('#ec4899')
   const [hexInput, setHexInput] = useState('#ec4899')
 
   useEffect(() => {
-    saveCustomColors(customColors)
-    for (const hex of customColors) {
-      registerCustomColorInPalette(hexToCustomColorId(hex), hex)
+    saveColorPalette(swatches)
+    for (const sw of swatches) {
+      if (sw.hex) {
+        registerCustomColorInPalette(sw.id, sw.hex)
+      }
     }
-  }, [customColors])
+  }, [swatches])
 
-  const applyCustomHex = useCallback(
-    (hex: string) => {
-      const colorId = hexToCustomColorId(hex)
-      registerCustomColorInPalette(colorId, hex)
-      editor.markHistoryStoppingPoint('set custom color')
+  const applyColorId = useCallback(
+    (colorId: string, hex: string | null) => {
+      if (hex) {
+        registerCustomColorInPalette(colorId, hex)
+      }
+      editor.markHistoryStoppingPoint('set color')
       editor.setStyleForSelectedShapes(
         DefaultColorStyle,
         colorId as TLDefaultColorStyle
@@ -135,18 +191,47 @@ function CustomColorsSection({
     [editor]
   )
 
-  const handleAddColor = useCallback(() => {
+  const handleSaveColor = useCallback(() => {
     const norm = normalizeHex(hexInput) || normalizeHex(draftHex)
     if (!norm) return
-    setCustomColors((prev) => (prev.includes(norm) ? prev : [...prev, norm]))
+    const nextId = hexToCustomColorId(norm)
+    registerCustomColorInPalette(nextId, norm)
+
+    if (editingIndex !== null && swatches[editingIndex]) {
+      setSwatches((prev) => {
+        const copy = [...prev]
+        copy[editingIndex] = { id: nextId, hex: norm }
+        return copy
+      })
+    } else {
+      setSwatches((prev) =>
+        prev.some((s) => s.id === nextId)
+          ? prev
+          : [...prev, { id: nextId, hex: norm }]
+      )
+    }
+
     setDraftHex(norm)
     setHexInput(norm)
+    setEditingIndex(null)
     setPickerOpen(false)
-    applyCustomHex(norm)
-  }, [applyCustomHex, draftHex, hexInput])
+    applyColorId(nextId, norm)
+  }, [applyColorId, draftHex, editingIndex, hexInput, swatches])
 
-  const handleRemoveColor = useCallback((hex: string) => {
-    setCustomColors((prev) => prev.filter((c) => c !== hex))
+  const handleRemoveIndex = useCallback((idx: number) => {
+    setSwatches((prev) => {
+      if (prev.length <= 1) return prev
+      return prev.filter((_, i) => i !== idx)
+    })
+    setEditingIndex((prev) => (prev === idx ? null : prev))
+  }, [])
+
+  const handleResetPalette = useCallback(() => {
+    const fresh = resetColorPalette()
+    setSwatches(fresh)
+    setEditingIndex(null)
+    setPickerOpen(false)
+    setEditMode(false)
   }, [])
 
   if (!show) return null
@@ -158,30 +243,50 @@ function CustomColorsSection({
     >
       <div className="mb-1 flex items-center justify-between gap-1">
         <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-          Custom
+          Colors
         </span>
         <div className="flex items-center gap-0.5">
-          {customColors.length > 0 && (
+          {editMode && (
             <button
               type="button"
-              onClick={() => setEditMode((v) => !v)}
-              title={editMode ? 'Done removing colors' : 'Remove custom colors'}
-              className={`rounded p-0.5 transition-colors ${
-                editMode
-                  ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/70 dark:text-rose-300'
-                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
-              }`}
+              onClick={handleResetPalette}
+              title="Reset to default colors"
+              aria-label="Reset to default colors"
+              className="rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
-              <Pencil className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" />
             </button>
           )}
           <button
             type="button"
-            onClick={() => setPickerOpen((v) => !v)}
+            onClick={() => {
+              setEditMode((v) => !v)
+              setEditingIndex(null)
+            }}
+            title={
+              editMode
+                ? 'Done editing colors'
+                : 'Customize or remove any color (including defaults)'
+            }
+            aria-label="Edit palette colors"
+            className={`rounded p-0.5 transition-colors ${
+              editMode
+                ? 'bg-indigo-100 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Pencil className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingIndex(null)
+              setPickerOpen((v) => !v)
+            }}
             title="Add custom color"
             aria-label="Add custom color"
             className={`rounded p-0.5 transition-colors ${
-              pickerOpen
+              pickerOpen && editingIndex === null
                 ? 'bg-indigo-100 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
                 : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
             }`}
@@ -191,42 +296,76 @@ function CustomColorsSection({
         </div>
       </div>
 
-      {customColors.length > 0 && (
-        <div className="grid grid-cols-4 gap-1.5 py-0.5">
-          {customColors.map((hex) => {
-            const cid = hexToCustomColorId(hex)
-            const isActive = activeColorId === cid
-            return (
-              <div key={hex} className="relative flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => applyCustomHex(hex)}
-                  title={hex.toUpperCase()}
-                  className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${
-                    isActive
+      <div className="grid grid-cols-4 gap-1.5 py-0.5">
+        {swatches.map((swatch, idx) => {
+          const displayHex = resolveSwatchHex(swatch, isDarkMode)
+          const isActive = activeColorId === swatch.id
+          const isBeingEdited = editMode && editingIndex === idx
+          return (
+            <div
+              key={`${swatch.id}-${idx}`}
+              className="relative flex items-center justify-center"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (editMode) {
+                    setEditingIndex(idx)
+                    setDraftHex(displayHex)
+                    setHexInput(displayHex)
+                    setPickerOpen(true)
+                  } else {
+                    applyColorId(swatch.id, swatch.hex)
+                  }
+                }}
+                title={
+                  editMode
+                    ? `Customize ${swatch.hex ? swatch.hex.toUpperCase() : swatch.id}`
+                    : swatch.hex
+                      ? swatch.hex.toUpperCase()
+                      : swatch.id
+                }
+                className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${
+                  isBeingEdited
+                    ? 'ring-2 ring-amber-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900'
+                    : isActive
                       ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900'
                       : 'ring-1 ring-black/20 dark:ring-white/25'
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
-                {editMode && (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${hex}`}
-                    onClick={() => handleRemoveColor(hex)}
-                    className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
+                }`}
+                style={{ backgroundColor: displayHex }}
+              />
+              {editMode && swatches.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${swatch.id}`}
+                  onClick={() => handleRemoveIndex(idx)}
+                  className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
 
       {pickerOpen && (
-        <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200/90 bg-slate-50/90 p-1.5 dark:border-slate-700 dark:bg-slate-800/80">
+        <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200/90 bg-slate-50/95 p-1.5 dark:border-slate-700 dark:bg-slate-800/90">
+          {editingIndex !== null && (
+            <div className="flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-300">
+              <span>Edit swatch #{editingIndex + 1}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingIndex(null)
+                  setPickerOpen(false)
+                }}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <input
               type="color"
@@ -235,7 +374,7 @@ function CustomColorsSection({
                 setDraftHex(e.target.value)
                 setHexInput(e.target.value)
               }}
-              aria-label="Pick custom color"
+              aria-label="Pick color"
               className="h-6 w-7 shrink-0 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
             />
             <input
@@ -250,7 +389,7 @@ function CustomColorsSection({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault()
-                  handleAddColor()
+                  handleSaveColor()
                 }
               }}
               placeholder="#rrggbb"
@@ -260,13 +399,130 @@ function CustomColorsSection({
           </div>
           <button
             type="button"
-            onClick={handleAddColor}
+            onClick={handleSaveColor}
             className="w-full rounded-md bg-indigo-600 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-500"
           >
-            Add Color
+            {editingIndex !== null ? 'Save Swatch' : 'Add Color'}
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+function BrushSizeSlider({
+  sizeKey,
+  hasSizeStyle,
+  activeColor,
+}: {
+  sizeKey?: string
+  hasSizeStyle: boolean
+  activeColor: string
+}) {
+  const editor = useEditor()
+  const isDrawContext = useValue(
+    'omniboard-brush-slider-visible',
+    () =>
+      editor.isInAny('draw', 'highlight') ||
+      editor
+        .getSelectedShapes()
+        .some((s) => s.type === 'draw' || s.type === 'highlight'),
+    [editor]
+  )
+
+  const effectiveSizeKey = sizeKey || 'm'
+  const [brushPx, setBrushPx] = useState<number>(
+    () =>
+      getCustomBrushSizePx() ?? STROKE_BASE_BY_SIZE[effectiveSizeKey] ?? 4.5
+  )
+  const prevSizeKeyRef = useRef<string | undefined>(sizeKey)
+
+  // Sync slider back to preset when user taps S/M/L/XL buttons
+  useEffect(() => {
+    if (sizeKey && sizeKey !== prevSizeKeyRef.current) {
+      prevSizeKeyRef.current = sizeKey
+      const presetPx = STROKE_BASE_BY_SIZE[sizeKey] ?? 4.5
+      setCustomBrushSizePx(null)
+      setBrushPx(presetPx)
+
+      const selectedDraw = editor
+        .getSelectedShapes()
+        .filter((s) => s.type === 'draw' || s.type === 'highlight')
+      if (selectedDraw.length > 0) {
+        editor.updateShapes(
+          selectedDraw.map((s) => ({
+            id: s.id,
+            type: s.type,
+            props: { scale: 1 },
+          }))
+        )
+      }
+    }
+  }, [editor, sizeKey])
+
+  const handleBrushChange = useCallback(
+    (nextPx: number) => {
+      setBrushPx(nextPx)
+      setCustomBrushSizePx(nextPx)
+
+      const selectedDraw = editor
+        .getSelectedShapes()
+        .filter((s) => s.type === 'draw' || s.type === 'highlight')
+      if (selectedDraw.length > 0) {
+        editor.updateShapes(
+          selectedDraw.map((s) => ({
+            id: s.id,
+            type: s.type,
+            props: {
+              scale: computeScaleForBrushPx(
+                (s.props as { size?: string }).size || 'm',
+                nextPx
+              ),
+            },
+          }))
+        )
+      }
+    },
+    [editor]
+  )
+
+  if (!hasSizeStyle || !isDrawContext) return null
+
+  const dotDiameter = Math.max(4, Math.min(20, brushPx))
+
+  return (
+    <div
+      className="border-t border-slate-200/80 px-2.5 py-2 dark:border-slate-700/80"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+          Brush
+        </span>
+        <div className="flex items-center gap-1.5">
+          <span
+            className="inline-block shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/25"
+            style={{
+              width: `${dotDiameter}px`,
+              height: `${dotDiameter}px`,
+              backgroundColor: activeColor,
+            }}
+          />
+          <span className="font-mono text-[11px] font-medium text-slate-700 dark:text-slate-200">
+            {brushPx} px
+          </span>
+        </div>
+      </div>
+      <input
+        type="range"
+        min={MIN_BRUSH_PX}
+        max={MAX_BRUSH_PX}
+        step={STEP_BRUSH_PX}
+        value={brushPx}
+        onChange={(e) => handleBrushChange(Number(e.target.value))}
+        aria-label="Brush stroke width"
+        className="h-1.5 w-full touch-none cursor-pointer accent-indigo-600"
+      />
     </div>
   )
 }
@@ -452,17 +708,10 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
   if (!styles) return null
 
   const colorStyle = styles.get(DefaultColorStyle)
-  const colorTheme = getDefaultColorTheme({ isDarkMode }) as unknown as Record<
-    string,
-    { solid?: string }
-  >
-  const sharedColorId =
-    colorStyle?.type === 'shared' ? String(colorStyle.value) : undefined
-  const activeColor =
-    (sharedColorId &&
-      (colorTheme[sharedColorId]?.solid || customColorIdToHex(sharedColorId))) ||
-    colorTheme.black?.solid ||
-    '#1d1d1d'
+  const sizeStyle = styles.get(DefaultSizeStyle)
+  const { sharedColorId, activeColor } = resolveActiveHex(styles, isDarkMode)
+  const sharedSizeKey =
+    sizeStyle?.type === 'shared' ? String(sizeStyle.value) : undefined
 
   return (
     <div
@@ -476,8 +725,8 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
       }
       className={
         pos
-          ? 'pointer-events-auto max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0'
-          : 'pointer-events-auto relative m-2 max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0'
+          ? "pointer-events-auto max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0 [&_[data-testid='style.panel']>.tlui-toolbar]:hidden"
+          : "pointer-events-auto relative m-2 max-h-[calc(100%-16px)] [&_.tlui-style-panel__wrapper]:!m-0 [&_[data-testid='style.panel']>.tlui-toolbar]:hidden"
       }
     >
       {!open ? (
@@ -486,7 +735,7 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
           onPointerDown={(e) => startDrag(e, () => setOpen(true))}
           onDoubleClick={() => setPos(null)}
           title="Click to open style bar · Drag to move · Double-click to reset"
-          className={`flex touch-none select-none items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:bg-slate-800 ${
+          className={`flex touch-none select-none items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:bg-slate-800 ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
@@ -528,10 +777,16 @@ function DesktopDraggableStylePanel(props: TLUiStylePanelProps) {
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <DefaultStylePanelContent styles={styles} />
-          <CustomColorsSection
+          <CustomizableColorPalette
             activeColorId={sharedColorId}
+            isDarkMode={isDarkMode}
             show={colorStyle !== undefined}
+          />
+          <DefaultStylePanelContent styles={styles} />
+          <BrushSizeSlider
+            sizeKey={sharedSizeKey}
+            hasSizeStyle={sizeStyle !== undefined}
+            activeColor={activeColor}
           />
         </DefaultStylePanel>
       )}
