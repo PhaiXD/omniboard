@@ -327,7 +327,8 @@ function renumberFramesAndChildren(
 export function insertPaperPageAfter(
   editor: Editor,
   afterPageNumber: number,
-  paperStyle: PaperStyle = 'ruled'
+  paperStyle: PaperStyle = 'ruled',
+  shouldFocus = true
 ): number {
   const frames = getPaperFrames(editor)
   const newPageNum = Math.min(
@@ -352,7 +353,7 @@ export function insertPaperPageAfter(
     totalPages = ordered.length
   })
 
-  if (newFrameId) {
+  if (shouldFocus && newFrameId) {
     const created = editor.getShape(newFrameId)
     if (created) {
       focusBounds(

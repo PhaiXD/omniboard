@@ -4,6 +4,7 @@ import type {
   CapturePreference,
   ShapeSummary,
 } from '../types/protocol'
+import { getActiveViewportPaperFrame, getPaperFrames } from './paperMode'
 
 const MAX_AUTO_BOARD_SPAN = 2600
 const MAX_IMAGE_DIM = 1280
@@ -147,6 +148,51 @@ function resolveTargetShapes(
       : { shapeIds: allIds, effectiveMode: 'whole board' }
   }
 
+  // Paper Mode (especially multi-page PDFs): focus on the active page or zoomed area
+  if (getPaperFrames(editor).length > 0) {
+    const activeFrame = getActiveViewportPaperFrame(editor)
+    if (activeFrame) {
+      const frameBox = new Box(
+        activeFrame.x,
+        activeFrame.y,
+        activeFrame.props.w,
+        activeFrame.props.h
+      )
+      const pageIds = allIds.filter((id) => {
+        const b = editor.getShapePageBounds(id)
+        return b ? boxesIntersect(b, frameBox) : false
+      })
+      if (pageIds.length > 0) {
+        const vp = editor.getViewportPageBounds()
+        const ix1 = Math.max(frameBox.x, vp.x)
+        const iy1 = Math.max(frameBox.y, vp.y)
+        const ix2 = Math.min(frameBox.x + frameBox.w, vp.x + vp.w)
+        const iy2 = Math.min(frameBox.y + frameBox.h, vp.y + vp.h)
+        const iw = ix2 - ix1
+        const ih = iy2 - iy1
+
+        if (iw >= 140 && ih >= 140 && iw * ih < frameBox.w * frameBox.h * 0.85) {
+          const pad = 24
+          const cx1 = Math.max(frameBox.x, ix1 - pad)
+          const cy1 = Math.max(frameBox.y, iy1 - pad)
+          const cx2 = Math.min(frameBox.x + frameBox.w, ix2 + pad)
+          const cy2 = Math.min(frameBox.y + frameBox.h, iy2 + pad)
+          return {
+            shapeIds: pageIds,
+            effectiveMode: 'auto (visible page area)',
+            cropBounds: new Box(cx1, cy1, Math.max(10, cx2 - cx1), Math.max(10, cy2 - cy1)),
+          }
+        }
+
+        return {
+          shapeIds: pageIds,
+          effectiveMode: 'auto (current page)',
+          cropBounds: frameBox,
+        }
+      }
+    }
+  }
+
   const contentBoxes = allIds
     .map((id) => editor.getShapePageBounds(id))
     .filter((b): b is Box => Boolean(b))
@@ -242,6 +288,9 @@ export async function captureBoardForAI(
     const shape = editor.getShape(id)
     const bounds = editor.getShapePageBounds(id)
     if (!shape || !bounds) continue
+    // Keep locked PDF/image page backgrounds in the visual screenshot,
+    // but exclude them from targetable object metadata so AI doesn't treat the whole page as 1 shape.
+    if (shape.meta?.isImportedPage) continue
     boxes.push(bounds)
     shapes.push({
       id: shape.id,
@@ -281,7 +330,7 @@ export async function captureBoardForAI(
     imageBase64,
     mimeType: 'image/png',
     captureMode: effectiveMode,
-    shapeCount: shapeIds.length,
+    shapeCount: shapes.length,
     shapes,
   }
 }

@@ -80,6 +80,7 @@ import {
   addNextPaperPage,
   deletePaperPage,
   ensurePaperPages,
+  getActiveViewportPaperFrame,
   insertPaperPageAfter,
   installPaperModeGuards,
   isPointInsidePaper,
@@ -944,6 +945,24 @@ export default function App() {
           ? computeCombinedBounds(editor, selectedShapeIds)
           : null)
 
+      let viewportFocusRect: { x: number; y: number; w: number; h: number } | null =
+        null
+      if (activeDoc.format === 'paper' && !anchorBounds) {
+        const activeFrame = getActiveViewportPaperFrame(editor)
+        if (activeFrame) {
+          const vp = editor.getViewportPageBounds()
+          const ix1 = Math.max(activeFrame.x, vp.x)
+          const iy1 = Math.max(activeFrame.y, vp.y)
+          const ix2 = Math.min(activeFrame.x + activeFrame.props.w, vp.x + vp.w)
+          const iy2 = Math.min(activeFrame.y + activeFrame.props.h, vp.y + vp.h)
+          const iw = ix2 - ix1
+          const ih = iy2 - iy1
+          if (iw >= 80 && ih >= 80) {
+            viewportFocusRect = { x: ix1, y: iy1, w: iw, h: ih }
+          }
+        }
+      }
+
       setIsLoading(true)
       setSidebarOpen(true)
       let resolvedChatId: string | null = activeChat?.id ?? null
@@ -990,6 +1009,7 @@ export default function App() {
           turnId,
           {
             anchorBounds,
+            viewportFocusRect,
             paperStyle: activeDoc.paperStyle || 'ruled',
             onEnsurePaperPages: handleEnsurePaperPageCount,
           }
