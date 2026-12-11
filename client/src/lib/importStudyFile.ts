@@ -1,4 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
   AssetRecordType,
@@ -16,8 +15,6 @@ import {
   getPaperFrames,
   runPaperSystemMutation,
 } from './paperMode'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const MAX_IMPORT_PAGES = 15
 
@@ -100,6 +97,8 @@ export async function parseStudyFile(
 
   if (file.type === 'application/pdf' || lowerName.endsWith('.pdf')) {
     onProgress?.('Opening PDF...')
+    const pdfjsLib = await import('pdfjs-dist')
+    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
     const buffer = await file.arrayBuffer()
     const loadingTask = pdfjsLib.getDocument({ data: buffer })
     const pdf = await loadingTask.promise

@@ -49,6 +49,9 @@ interface ProjectedPageBar {
 
 interface ProjectedOverlayState {
   pages: ProjectedPageBar[]
+  totalPages: number
+  lastPage: ProjectedPageBar | null
+  showBottomBar: boolean
   regionRect: { left: number; top: number; width: number; height: number } | null
   projectedLassoPts: Point2D[]
   projectedSelectedLasso: Point2D[] | null
@@ -77,6 +80,9 @@ export function PaperPageControlsOverlay({
 
   const {
     pages,
+    totalPages,
+    lastPage,
+    showBottomBar,
     regionRect,
     projectedLassoPts,
     projectedSelectedLasso,
@@ -85,9 +91,9 @@ export function PaperPageControlsOverlay({
     'omniboard-paper-and-region-overlay',
     () => {
       editor.getCamera()
-      editor.getViewportScreenBounds()
+      const vpBounds = editor.getViewportScreenBounds()
 
-      const projectedPages: ProjectedPageBar[] = enabled
+      const allProjectedPages: ProjectedPageBar[] = enabled
         ? getPaperFrames(editor).map((frame, idx) => {
             const pageNumber =
               typeof frame.meta?.pageNumber === 'number'
@@ -110,6 +116,19 @@ export function PaperPageControlsOverlay({
             }
           })
         : []
+
+      const visiblePages = allProjectedPages.filter(
+        (p) => p.bottom >= -60 && p.top <= vpBounds.h + 60
+      )
+      const tailPage =
+        allProjectedPages.length > 0
+          ? allProjectedPages[allProjectedPages.length - 1]
+          : null
+      const bottomBarVisible = Boolean(
+        tailPage &&
+          tailPage.bottom <= vpBounds.h + 120 &&
+          tailPage.bottom >= -120
+      )
 
       let projectedRegion: ProjectedOverlayState['regionRect'] = null
       if (selectedRegion && !selectedLassoPath) {
@@ -150,7 +169,10 @@ export function PaperPageControlsOverlay({
       }
 
       return {
-        pages: projectedPages,
+        pages: visiblePages,
+        totalPages: allProjectedPages.length,
+        lastPage: tailPage,
+        showBottomBar: bottomBarVisible,
         regionRect: projectedRegion,
         projectedLassoPts: projectedLasso,
         projectedSelectedLasso: projectedClosed,
@@ -161,15 +183,13 @@ export function PaperPageControlsOverlay({
   )
 
   const hasAnyOverlay =
-    (enabled && pages.length > 0) ||
+    (enabled && totalPages > 0) ||
     Boolean(regionRect) ||
     projectedLassoPts.length > 0 ||
     Boolean(projectedSelectedLasso)
 
   if (!hasAnyOverlay) return null
 
-  const totalPages = pages.length
-  const lastPage = pages[pages.length - 1]
   const barWidth = lastPage ? Math.min(794, Math.max(240, lastPage.width)) : 0
   const barLeft = lastPage ? lastPage.left + (lastPage.width - barWidth) / 2 : 0
 
@@ -260,7 +280,7 @@ export function PaperPageControlsOverlay({
             className="pointer-events-auto absolute flex h-7 items-center justify-between gap-2 px-0.5 select-none"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-2xs ring-1 ring-slate-200/80 backdrop-blur-xs dark:bg-slate-900/85 dark:text-slate-300 dark:ring-slate-700/80">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-slate-600 shadow-2xs ring-1 ring-slate-200/80 dark:bg-slate-900/95 dark:text-slate-300 dark:ring-slate-700/80">
               Page {page.pageNumber}
             </span>
 
@@ -272,7 +292,7 @@ export function PaperPageControlsOverlay({
                     data-paper-ui="true"
                     disabled={page.pageNumber === 1}
                     onClick={() => onMovePage(page.pageNumber, 'up')}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/95 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/95 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
                     title="Move page up"
                   >
                     <ChevronUp className="h-3.5 w-3.5" />
@@ -282,7 +302,7 @@ export function PaperPageControlsOverlay({
                     data-paper-ui="true"
                     disabled={page.pageNumber === totalPages}
                     onClick={() => onMovePage(page.pageNumber, 'down')}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/95 text-slate-600 shadow-2xs ring-1 ring-slate-200/90 transition hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-35 dark:bg-slate-900/95 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
                     title="Move page down"
                   >
                     <ChevronDown className="h-3.5 w-3.5" />
@@ -294,7 +314,7 @@ export function PaperPageControlsOverlay({
                 type="button"
                 data-paper-ui="true"
                 onClick={() => onInsertPageAfter(page.pageNumber)}
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-white/90 px-2 text-[11px] font-medium text-slate-600 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-900/90 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-white/95 px-2 text-[11px] font-medium text-slate-600 shadow-2xs ring-1 ring-slate-200/90 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-900/95 dark:text-slate-300 dark:ring-slate-700 dark:hover:bg-indigo-950/70 dark:hover:text-indigo-300"
                 title={`Add new page after Page ${page.pageNumber}`}
               >
                 <Plus className="h-3 w-3" />
@@ -306,7 +326,7 @@ export function PaperPageControlsOverlay({
                   type="button"
                   data-paper-ui="true"
                   onClick={() => onDeletePage(page.pageNumber)}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/90 text-slate-500 shadow-2xs ring-1 ring-slate-200/90 backdrop-blur-xs transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200 dark:bg-slate-900/90 dark:text-slate-400 dark:ring-slate-700 dark:hover:bg-rose-950/70 dark:hover:text-rose-400 dark:hover:ring-rose-800"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white/95 text-slate-500 shadow-2xs ring-1 ring-slate-200/90 transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200 dark:bg-slate-900/95 dark:text-slate-400 dark:ring-slate-700 dark:hover:bg-rose-950/70 dark:hover:text-rose-400 dark:hover:ring-rose-800"
                   title={`Delete Page ${page.pageNumber}`}
                 >
                   <Trash2 className="h-3 w-3" />
@@ -317,7 +337,7 @@ export function PaperPageControlsOverlay({
         ))}
 
       {/* Canva-style bottom "+ Add page" + "Import file" bar centered below the last page */}
-      {enabled && lastPage && (
+      {enabled && lastPage && showBottomBar && (
         <div
           data-paper-ui="true"
           onPointerDown={(e) => e.stopPropagation()}
@@ -344,7 +364,7 @@ export function PaperPageControlsOverlay({
             type="button"
             data-paper-ui="true"
             onClick={onAddPageAtEnd}
-            className="flex h-9 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/95 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-xs transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
+            className="flex h-9 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white text-xs font-semibold text-slate-700 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
             title="Add a new paper page below"
           >
             <FilePlus2 className="h-3.5 w-3.5" />
@@ -356,7 +376,7 @@ export function PaperPageControlsOverlay({
             data-paper-ui="true"
             disabled={Boolean(importingLabel)}
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300/90 bg-white/95 px-4 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-xs transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
+            className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300/90 bg-white px-4 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-indigo-400 hover:bg-indigo-50/90 hover:text-indigo-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/80 dark:hover:text-indigo-300"
             title="Import a PDF, image, or text file as new paper pages"
           >
             {importingLabel ? (

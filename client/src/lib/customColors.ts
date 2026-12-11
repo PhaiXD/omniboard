@@ -9,8 +9,14 @@ import {
 } from 'tldraw'
 
 export const CUSTOM_COLORS_STORAGE_KEY = 'omniboard_custom_colors_v1'
+export const PALETTE_STORAGE_KEY = 'omniboard_color_palette_v2'
 
-const BUILTIN_COLOR_KEYS: TLDefaultColorStyle[] = [
+export interface PaletteSwatch {
+  id: string
+  hex: string | null
+}
+
+const STYLE_PANEL_DEFAULT_KEYS: TLDefaultColorStyle[] = [
   'black',
   'grey',
   'light-violet',
@@ -23,6 +29,13 @@ const BUILTIN_COLOR_KEYS: TLDefaultColorStyle[] = [
   'light-green',
   'light-red',
   'red',
+]
+
+export const DEFAULT_PALETTE_SWATCHES: PaletteSwatch[] =
+  STYLE_PANEL_DEFAULT_KEYS.map((id) => ({ id, hex: null }))
+
+const BUILTIN_COLOR_KEYS: TLDefaultColorStyle[] = [
+  ...STYLE_PANEL_DEFAULT_KEYS,
   'white',
 ]
 
@@ -30,6 +43,7 @@ const CUSTOM_COLOR_ID_RE = /^custom-([0-9a-f]{6})$/
 
 let initialized = false
 let currentIsPaperMode = false
+let lastSyncedIsPaperMode: boolean | null = null
 let originalLightPalette: TLDefaultColorTheme | null = null
 let originalDarkPalette: TLDefaultColorTheme | null = null
 const registeredCustomHexes = new Set<string>()
@@ -234,10 +248,89 @@ export function initCustomColorSystem(): void {
   for (const hex of loadCustomColors()) {
     registerCustomColorInPalette(hexToCustomColorId(hex), hex)
   }
+  for (const swatch of loadColorPalette()) {
+    if (swatch.hex) {
+      registerCustomColorInPalette(swatch.id, swatch.hex)
+    }
+  }
+}
+
+export function loadColorPalette(): PaletteSwatch[] {
+  const builtinSet = new Set<string>(BUILTIN_COLOR_KEYS)
+  try {
+    const raw = localStorage.getItem(PALETTE_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        const seen = new Set<string>()
+        const result: PaletteSwatch[] = []
+        for (const entry of parsed) {
+          if (!entry || typeof entry !== 'object') continue
+          const rec = entry as { id?: unknown; hex?: unknown }
+          if (typeof rec.id !== 'string') continue
+          if (builtinSet.has(rec.id) && rec.hex === null) {
+            if (!seen.has(rec.id)) {
+              seen.add(rec.id)
+              result.push({ id: rec.id, hex: null })
+            }
+          } else if (typeof rec.hex === 'string') {
+            const norm = normalizeHex(rec.hex)
+            if (norm) {
+              const cid = hexToCustomColorId(norm)
+              if (!seen.has(cid)) {
+                seen.add(cid)
+                result.push({ id: cid, hex: norm })
+              }
+            }
+          }
+        }
+        if (result.length > 0) return result
+      }
+    }
+  } catch {
+    // ignore storage read errors
+  }
+
+  // Migrate legacy v1 custom colors on top of default palette
+  const base = DEFAULT_PALETTE_SWATCHES.map((s) => ({ ...s }))
+  for (const hex of loadCustomColors()) {
+    const cid = hexToCustomColorId(hex)
+    if (!base.some((s) => s.id === cid)) {
+      base.push({ id: cid, hex })
+    }
+  }
+  return base
+}
+
+export function saveColorPalette(swatches: PaletteSwatch[]): void {
+  try {
+    localStorage.setItem(PALETTE_STORAGE_KEY, JSON.stringify(swatches))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function resetColorPalette(): PaletteSwatch[] {
+  const fresh = DEFAULT_PALETTE_SWATCHES.map((s) => ({ ...s }))
+  saveColorPalette(fresh)
+  return fresh
+}
+
+export function resolveSwatchHex(
+  swatch: PaletteSwatch,
+  isDarkMode: boolean
+): string {
+  if (swatch.hex) return swatch.hex
+  const palette = DefaultColorThemePalette[
+    isDarkMode ? 'darkMode' : 'lightMode'
+  ] as unknown as Record<string, TLDefaultColorThemeColor | undefined>
+  return palette[swatch.id]?.solid || palette.black?.solid || '#1d1d1d'
 }
 
 export function syncTldrawColorPalette(isPaperMode: boolean): void {
   initCustomColorSystem()
+  if (lastSyncedIsPaperMode === isPaperMode) return
+  lastSyncedIsPaperMode = isPaperMode
   currentIsPaperMode = isPaperMode
 
   if (!originalLightPalette || !originalDarkPalette) return

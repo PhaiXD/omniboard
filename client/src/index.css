@@ -58,6 +58,44 @@ body,
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
+.omniboard-paper-ruled .tl-frame {
+  background-image:
+    linear-gradient(
+      to right,
+      transparent 0,
+      transparent 77px,
+      rgba(239, 68, 68, 0.22) 77px,
+      rgba(239, 68, 68, 0.22) 78.5px,
+      transparent 78.5px
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 31px,
+      rgba(59, 130, 246, 0.16) 31px,
+      rgba(59, 130, 246, 0.16) 32px
+    );
+  background-position: 0 0, 0 32px;
+}
+
+.omniboard-paper-grid .tl-frame {
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 31px,
+      rgba(59, 130, 246, 0.16) 31px,
+      rgba(59, 130, 246, 0.16) 32px
+    ),
+    repeating-linear-gradient(
+      to right,
+      transparent 0,
+      transparent 31px,
+      rgba(59, 130, 246, 0.14) 31px,
+      rgba(59, 130, 246, 0.14) 32px
+    );
+}
+
 .omniboard-paper-mode .tl-frame-heading {
   display: none !important;
 }

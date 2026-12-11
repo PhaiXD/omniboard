@@ -100,13 +100,14 @@ export function getActiveViewportPaperFrame(
 function buildPaperFrameAndLines(
   editor: Editor,
   pageNumber: number,
-  paperStyle: PaperStyle
+  _paperStyle: PaperStyle
 ): TLFrameShape {
   const y0 = getPaperPageOriginY(pageNumber)
   const frameId = createShapeId()
 
   // Keep frame unlocked so Tldraw's isShapeOrAncestorLocked never blocks drawing inside it;
   // installPaperModeGuards prevents moving, resizing, selecting, or deleting the frame.
+  // Ruled/grid lines are rendered in pure CSS on .tl-frame (zero extra canvas shapes).
   editor.createShape({
     id: frameId,
     type: 'frame',
@@ -125,98 +126,6 @@ function buildPaperFrameAndLines(
       color: 'grey',
     },
   })
-
-  const childTemplateIds: TLShapeId[] = []
-  const step = 32
-
-  if (paperStyle === 'ruled' || paperStyle === 'grid') {
-    for (let y = 64; y <= PAPER_PAGE_H - 36; y += step) {
-      const lineId = createShapeId()
-      editor.createShape({
-        id: lineId,
-        type: 'arrow',
-        parentId: frameId,
-        x: 24,
-        y,
-        isLocked: true,
-        opacity: 0.25,
-        meta: {
-          isPaperTemplate: true,
-          pageNumber,
-        },
-        props: {
-          color: 'light-blue',
-          size: 's',
-          dash: 'solid',
-          start: { x: 0, y: 0 },
-          end: { x: PAPER_PAGE_W - 48, y: 0 },
-          arrowheadStart: 'none',
-          arrowheadEnd: 'none',
-        },
-      })
-      childTemplateIds.push(lineId)
-    }
-  }
-
-  if (paperStyle === 'grid') {
-    for (let x = 24; x <= PAPER_PAGE_W - 24; x += step) {
-      const lineId = createShapeId()
-      editor.createShape({
-        id: lineId,
-        type: 'arrow',
-        parentId: frameId,
-        x,
-        y: 36,
-        isLocked: true,
-        opacity: 0.22,
-        meta: {
-          isPaperTemplate: true,
-          pageNumber,
-        },
-        props: {
-          color: 'light-blue',
-          size: 's',
-          dash: 'solid',
-          start: { x: 0, y: 0 },
-          end: { x: 0, y: PAPER_PAGE_H - 60 },
-          arrowheadStart: 'none',
-          arrowheadEnd: 'none',
-        },
-      })
-      childTemplateIds.push(lineId)
-    }
-  }
-
-  if (paperStyle === 'ruled') {
-    const marginId = createShapeId()
-    editor.createShape({
-      id: marginId,
-      type: 'arrow',
-      parentId: frameId,
-      x: 78,
-      y: 28,
-      isLocked: true,
-      opacity: 0.3,
-      meta: {
-        isPaperTemplate: true,
-        pageNumber,
-      },
-      props: {
-        color: 'light-red',
-        size: 's',
-        dash: 'solid',
-        start: { x: 0, y: 0 },
-        end: { x: 0, y: PAPER_PAGE_H - 52 },
-        arrowheadStart: 'none',
-        arrowheadEnd: 'none',
-      },
-    })
-    childTemplateIds.push(marginId)
-  }
-
-  if (childTemplateIds.length > 0) {
-    editor.sendToBack(childTemplateIds)
-  }
 
   return editor.getShape(frameId) as TLFrameShape
 }
@@ -288,6 +197,17 @@ export function ensurePaperPages(
     if (legacyIds.length > 0) {
       runPaperSystemMutation(editor, () => {
         editor.deleteShapes(legacyIds)
+      })
+    }
+  } else {
+    // Strip legacy arrow grid/ruled lines (now rendered with lightweight CSS gradients)
+    const legacyLineIds = allIds.filter((id) => {
+      const s = editor.getShape(id)
+      return Boolean(s?.meta?.isPaperTemplate && s.type === 'arrow')
+    })
+    if (legacyLineIds.length > 0) {
+      runPaperSystemMutation(editor, () => {
+        editor.deleteShapes(legacyLineIds)
       })
     }
   }
@@ -731,17 +651,17 @@ export function installPaperModeGuards(
         return next
       }
 
-      const frameIds = new Set<string>(getPaperFrames(editor).map((f) => f.id))
-      if (!frameIds.has(prev.parentId)) {
-        return next
-      }
-
-      // Leave live stroke/text/prop edits untouched when position & parent didn't change
+      // Fast O(1) path during live Apple Pencil / pen drawing (position & parent didn't change)
       if (
         next.parentId === prev.parentId &&
         next.x === prev.x &&
         next.y === prev.y
       ) {
+        return next
+      }
+
+      const frameIds = new Set<string>(getPaperFrames(editor).map((f) => f.id))
+      if (!frameIds.has(prev.parentId)) {
         return next
       }
 

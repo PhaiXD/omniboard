@@ -18,7 +18,7 @@ export function SelectionQuickBar({
   if (selectedCount <= 0 && !hasRegionSelection) return null
 
   return (
-    <div className="pointer-events-auto absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-200/90 bg-white/95 px-3 py-1.5 shadow-lg backdrop-blur-sm dark:border-indigo-800/80 dark:bg-slate-900/95">
+    <div className="pointer-events-auto absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-indigo-200/90 bg-white/95 px-3 py-1.5 shadow-lg dark:border-indigo-800/80 dark:bg-slate-900/95">
       <span className="mr-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300">
         {selectedCount > 0 ? `${selectedCount} selected` : 'Area selected'}
       </span>

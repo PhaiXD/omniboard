@@ -22,6 +22,7 @@ import { SelectionQuickBar } from './components/SelectionQuickBar'
 import { TopBar } from './components/TopBar'
 import { TutorSidebar } from './components/TutorSidebar'
 import { ApiError, fetchHealth, sendTutorMessage } from './lib/api'
+import { installBrushSizeHandler } from './lib/brushSize'
 import {
   captureBoardForAI,
   getCapturePreviewLabel,
@@ -144,7 +145,11 @@ export default function App() {
   const editorRef = useRef<Editor | null>(null)
   const pendingImportRef = useRef<Map<string, ImportedStudyPayload>>(new Map())
   const toastTimerRef = useRef<number | null>(null)
+  const syncTimerRef = useRef<number | null>(null)
   const lastBrushRef = useRef<SelectedRegionBox | null>(null)
+  const prevBrushActiveRef = useRef(false)
+  const prevSelectedKeyRef = useRef('')
+  const prevGridModeRef = useRef(false)
   const activeTouchPointersRef = useRef<Map<number, Point2D>>(new Map())
   const singleTouchPanRef = useRef<{
     pointerId: number
@@ -328,6 +333,20 @@ export default function App() {
     setIsGridMode(Boolean(editor.getInstanceState().isGridMode))
   }, [capturePref, selectedRegion])
 
+  const scheduleSyncBoardStatus = useCallback(() => {
+    if (syncTimerRef.current !== null) return
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null
+      const editor = editorRef.current
+      if (!editor) return
+      if (editor.inputs.isPointing || editor.inputs.isDragging) {
+        scheduleSyncBoardStatus()
+        return
+      }
+      syncBoardStatus()
+    }, 250)
+  }, [syncBoardStatus])
+
   useEffect(() => {
     fetchHealth()
       .then(setHealth)
@@ -344,53 +363,79 @@ export default function App() {
 
     const unsubDoc = editor.store.listen(
       () => {
-        syncBoardStatus()
+        scheduleSyncBoardStatus()
       },
       { scope: 'document' }
     )
     const unsubSession = editor.store.listen(
       () => {
-        const brush = editor.getInstanceState().brush
-        if (brush && brush.w >= 20 && brush.h >= 20) {
+        const inst = editor.getInstanceState()
+        const brush = inst.brush
+        const hasBrush = Boolean(brush && brush.w >= 20 && brush.h >= 20)
+        if (hasBrush && brush) {
           lastBrushRef.current = {
             x: brush.x,
             y: brush.y,
             w: brush.w,
             h: brush.h,
           }
-        } else if (!brush && lastBrushRef.current) {
+          prevBrushActiveRef.current = true
+          return
+        }
+
+        const selectedIds = editor
+          .getSelectedShapeIds()
+          .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
+        const selectedKey = selectedIds.join(',')
+        const gridNow = Boolean(inst.isGridMode)
+
+        const brushJustEnded = prevBrushActiveRef.current && !brush
+        const selectionChanged = selectedKey !== prevSelectedKeyRef.current
+        const gridChanged = gridNow !== prevGridModeRef.current
+
+        if (!brushJustEnded && !selectionChanged && !gridChanged) {
+          return
+        }
+
+        prevBrushActiveRef.current = false
+        prevSelectedKeyRef.current = selectedKey
+        prevGridModeRef.current = gridNow
+
+        if (brushJustEnded && lastBrushRef.current) {
           const finishedRegion = lastBrushRef.current
           lastBrushRef.current = null
-          const selected = editor
-            .getSelectedShapeIds()
-            .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
-          if (selected.length === 0) {
+          if (selectedIds.length === 0) {
             setSelectedRegion(finishedRegion)
             setSelectedLassoPath(null)
           } else {
             setSelectedRegion(null)
             setSelectedLassoPath(null)
           }
-        } else {
-          const selected = editor
-            .getSelectedShapeIds()
-            .filter((id) => !editor.getShape(id)?.meta?.isPaperTemplate)
-          if (selected.length > 0) {
-            setSelectedRegion(null)
-            setSelectedLassoPath(null)
-          }
+        } else if (selectedIds.length > 0) {
+          setSelectedRegion(null)
+          setSelectedLassoPath(null)
         }
-        syncBoardStatus()
+
+        scheduleSyncBoardStatus()
       },
       { scope: 'session' }
     )
-    const interval = window.setInterval(syncBoardStatus, 600)
     return () => {
       unsubDoc()
       unsubSession()
-      window.clearInterval(interval)
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current)
+        syncTimerRef.current = null
+      }
     }
-  }, [editorReady, syncBoardStatus])
+  }, [editorReady, scheduleSyncBoardStatus])
+
+  // Apply custom continuous brush size (px) to user draw & highlight strokes
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !editorReady) return
+    return installBrushSizeHandler(editor)
+  }, [editorReady, activeDoc.id])
 
   useEffect(() => {
     if (!selectedRegion && !selectedLassoPath) return
@@ -1427,7 +1472,9 @@ export default function App() {
           onPointerUpCapture={finishCanvasPointerCapture}
           onPointerCancelCapture={finishCanvasPointerCapture}
           className={`relative isolate z-0 h-full min-w-0 flex-1 ${
-            activeDoc.format === 'paper' ? 'omniboard-paper-mode' : ''
+            activeDoc.format === 'paper'
+              ? `omniboard-paper-mode omniboard-paper-${activeDoc.paperStyle || 'ruled'}`
+              : ''
           }`}
         >
           <PaperOverlayContext.Provider value={paperOverlayValue}>
@@ -1451,7 +1498,7 @@ export default function App() {
           />
 
           {paperToast && (
-            <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-xs dark:border-indigo-700 dark:bg-slate-800/95">
+            <div className="pointer-events-none absolute top-14 left-1/2 z-40 -translate-x-1/2 rounded-full border border-indigo-200 bg-slate-900/95 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg dark:border-indigo-700 dark:bg-slate-800/95">
               {paperToast}
             </div>
           )}
