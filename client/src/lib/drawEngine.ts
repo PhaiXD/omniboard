@@ -24,13 +24,10 @@ import { cleanCanvasMath } from './mathSymbols'
 
 export { cleanCanvasMath }
 import {
-  PAPER_PAGE_GAP,
-  PAPER_PAGE_H,
   PAPER_PAGE_W,
   findContainingPaperFrame,
   getActiveViewportPaperFrame,
   getPaperFrames,
-  insertPaperPageAfter,
   reparentShapesIntoPaperPages,
   runPaperSystemMutation,
 } from './paperMode'
@@ -140,12 +137,128 @@ function getFrameObstacles(editor: Editor, frameId: TLShapeId): RectBox[] {
   return obstacles
 }
 
-function frameHasImportedBackground(editor: Editor, frameId: TLShapeId): boolean {
-  for (const cid of editor.getSortedChildIdsForParent(frameId)) {
-    const s = editor.getShape(cid)
-    if (s?.meta?.isImportedPage) return true
+function formatOverflowActionAsMarkdown(action: DrawAction): string | null {
+  switch (action.type) {
+    case 'step_card': {
+      const lines: string[] = []
+      if (action.title?.trim()) {
+        lines.push(`### ${cleanCanvasMath(action.title.trim())}`)
+      }
+      for (const s of action.steps || []) {
+        const heading = cleanCanvasMath((s.heading || '').trim())
+        const content = cleanCanvasMath((s.content || '').trim())
+        if (heading && content) {
+          lines.push(`**${heading}**\n${content}`)
+        } else if (content) {
+          lines.push(content)
+        } else if (heading) {
+          lines.push(`**${heading}**`)
+        }
+      }
+      return lines.length > 0 ? lines.join('\n\n') : null
+    }
+    case 'equation_steps': {
+      const lines: string[] = []
+      if (action.title?.trim()) {
+        lines.push(`### ${cleanCanvasMath(action.title.trim())}`)
+      }
+      for (const l of action.lines || []) {
+        const lhs = cleanCanvasMath((l.lhs || '').trim())
+        const rhs = cleanCanvasMath((l.rhs || '').trim())
+        const op = l.op !== undefined ? cleanCanvasMath(l.op.trim()) : '='
+        const eq = [lhs, op, rhs].filter(Boolean).join(' ')
+        const note = l.note?.trim() ? ` — *${cleanCanvasMath(l.note.trim())}*` : ''
+        if (eq) {
+          lines.push(`- **${eq}**${note}`)
+        }
+      }
+      return lines.length > 0 ? lines.join('\n') : null
+    }
+    case 'callout_note': {
+      const body = cleanCanvasMath((action.text || '').trim())
+      if (!body) return null
+      const title = action.title?.trim() ? cleanCanvasMath(action.title.trim()) : ''
+      return title ? `> **${title}:** ${body}` : `> ${body}`
+    }
+    case 'annotate_shape': {
+      const body = cleanCanvasMath((action.text || '').trim())
+      return body ? `> **Note:** ${body}` : null
+    }
+    case 'flowchart': {
+      const lines: string[] = []
+      if (action.title?.trim()) {
+        lines.push(`### ${cleanCanvasMath(action.title.trim())}`)
+      }
+      const nodeMap = new Map<string, string>()
+      for (const n of action.nodes || []) {
+        nodeMap.set(n.id, cleanCanvasMath((n.label || n.id).trim()))
+      }
+      if (action.edges && action.edges.length > 0) {
+        for (const e of action.edges) {
+          const fromLabel = nodeMap.get(e.from) || cleanCanvasMath(e.from)
+          const toLabel = nodeMap.get(e.to) || cleanCanvasMath(e.to)
+          const edgeLabel = e.label?.trim() ? ` *(${cleanCanvasMath(e.label.trim())})*` : ''
+          lines.push(`- **${fromLabel}** → **${toLabel}**${edgeLabel}`)
+        }
+      } else {
+        ;(action.nodes || []).forEach((n, idx) => {
+          lines.push(`${idx + 1}. **${cleanCanvasMath((n.label || n.id).trim())}**`)
+        })
+      }
+      return lines.length > 0 ? lines.join('\n') : null
+    }
+    case 'geometry_diagram': {
+      const bullets: string[] = []
+      const labelPairs: Array<[string, string | undefined]> = [
+        ['Hypotenuse', action.hypotenuseLabel],
+        ['Opposite', action.oppositeLabel],
+        ['Adjacent', action.adjacentLabel],
+        ['Angle', action.angleLabel],
+        ['Radius', action.radiusLabel],
+        ['Diameter', action.diameterLabel],
+      ]
+      for (const [k, v] of labelPairs) {
+        if (v?.trim()) bullets.push(`- **${k}:** ${cleanCanvasMath(v.trim())}`)
+      }
+      for (const vec of action.vectors || []) {
+        if (vec.label?.trim()) {
+          bullets.push(`- **Vector:** ${cleanCanvasMath(vec.label.trim())}`)
+        }
+      }
+      for (const c of action.callouts || []) {
+        if (c.text?.trim()) {
+          bullets.push(`- ${cleanCanvasMath(c.text.trim())}`)
+        }
+      }
+      const title = action.title?.trim() ? cleanCanvasMath(action.title.trim()) : ''
+      if (!title && bullets.length === 0) return null
+      const header = title ? `### ${title}` : '### Diagram Summary'
+      return bullets.length > 0 ? `${header}\n${bullets.join('\n')}` : header
+    }
+    case 'plot_graph': {
+      const curves = (action.curves || []).map((c) => {
+        const prefix = c.label?.trim() ? `**${cleanCanvasMath(c.label.trim())}**: ` : ''
+        return `- ${prefix}\`y = ${c.expr}\``
+      })
+      const title = action.title?.trim() ? cleanCanvasMath(action.title.trim()) : ''
+      if (!title && curves.length === 0) return null
+      const header = title ? `### ${title}` : '### Graph'
+      return curves.length > 0 ? `${header}\n${curves.join('\n')}` : header
+    }
+    case 'interactive_widget': {
+      if (action.widget === 'step_reveal' && action.cards?.length) {
+        const title = cleanCanvasMath((action.title || 'Guided Steps').trim())
+        const items = action.cards.map(
+          (c, i) =>
+            `${i + 1}. **${cleanCanvasMath(c.prompt.trim())}** — ${cleanCanvasMath(c.reveal.trim())}`
+        )
+        return `### ${title}\n${items.join('\n')}`
+      }
+      return `> **${cleanCanvasMath((action.title || 'Interactive Visual').trim())}**`
+    }
+    default:
+      return null
   }
-  return false
 }
 
 function estimateActionDimensions(
@@ -331,10 +444,8 @@ async function findSmartPaperAnchor(
   viewportFocusRect: RectBox | null,
   estW: number,
   estH: number,
-  extraObstacles: RectBox[],
-  paperStyle: PaperStyle,
-  onEnsurePaperPages?: (minPages: number) => void
-): Promise<{ x: number; y: number; frame: TLFrameShape | null }> {
+  extraObstacles: RectBox[]
+): Promise<{ x: number; y: number; frame: TLFrameShape | null } | null> {
   const frames = getPaperFrames(editor)
   if (frames.length === 0) {
     return { x: PAPER_MARGIN_X, y: 64, frame: null }
@@ -369,57 +480,7 @@ async function findSmartPaperAnchor(
   )
   if (slot) return { ...slot, frame: targetFrame }
 
-  const targetIdx = frames.findIndex((f) => f.id === targetFrame.id)
-  const targetPageNum =
-    typeof targetFrame.meta?.pageNumber === 'number'
-      ? targetFrame.meta.pageNumber
-      : Math.max(1, targetIdx + 1)
-
-  // Check immediate next page ONLY if it's an editable scratch page (not an imported worksheet page)
-  const nextFrame = targetIdx >= 0 ? frames[targetIdx + 1] : undefined
-  if (nextFrame && !frameHasImportedBackground(editor, nextFrame.id)) {
-    const nextObstacles = [
-      ...getFrameObstacles(editor, nextFrame.id),
-      ...extraObstacles,
-    ]
-    const nextSlot = findNonOverlappingSlotInFrame(
-      nextFrame,
-      nextObstacles,
-      estW,
-      estH,
-      null,
-      null,
-      null
-    )
-    if (nextSlot) return { ...nextSlot, frame: nextFrame }
-  }
-
-  // Insert a fresh continuation page right AFTER targetFrame without auto-jumping away
-  const newTotal = insertPaperPageAfter(editor, targetPageNum, paperStyle, false)
-  onEnsurePaperPages?.(newTotal)
-  const updatedFrames = getPaperFrames(editor)
-  const insertedFrame =
-    updatedFrames.find((f) => f.meta?.pageNumber === targetPageNum + 1) ||
-    updatedFrames[Math.min(targetIdx + 1, updatedFrames.length - 1)] ||
-    null
-  if (insertedFrame) {
-    const fb = editor.getShapePageBounds(insertedFrame.id) ?? {
-      x: insertedFrame.x,
-      y: insertedFrame.y,
-      w: insertedFrame.props.w,
-      h: insertedFrame.props.h,
-    }
-    return {
-      x: fb.x + PAPER_MARGIN_X,
-      y: fb.y + 44,
-      frame: insertedFrame,
-    }
-  }
-  return {
-    x: PAPER_MARGIN_X,
-    y: targetFrame.y + PAPER_PAGE_H + PAPER_PAGE_GAP + 44,
-    frame: null,
-  }
+  return null
 }
 
 function clampAndReparentActionInFrame(
@@ -576,17 +637,21 @@ export async function executeDrawActions(
   actions: DrawAction[],
   turnId: string,
   optionsOrCallback?: DrawContextOptions | ((minPages: number) => void)
-): Promise<{ createdIds: TLShapeId[]; drawnActionsCount: number }> {
+): Promise<{
+  createdIds: TLShapeId[]
+  drawnActionsCount: number
+  overflowSummary?: string
+}> {
   const opts: DrawContextOptions =
     typeof optionsOrCallback === 'function'
       ? { onEnsurePaperPages: optionsOrCallback }
       : optionsOrCallback || {}
 
   const createdIds: TLShapeId[] = []
+  const overflowMarkdownBlocks: string[] = []
   let drawnActionsCount = 0
   const meta = { createdBy: AI_META_TAG, turnId }
   const isPaperMode = getPaperFrames(editor).length > 0
-  const paperStyle: PaperStyle = opts.paperStyle || 'ruled'
   const ps = isPaperMode ? PAPER_SCALE : 1
   const sc = (n: number) => Math.round(n * ps)
   const textW = (visualW: number) => Math.max(24, Math.round(visualW / ps))
@@ -595,7 +660,6 @@ export async function executeDrawActions(
     ? { x: PAPER_MARGIN_X, y: 64 }
     : getTurnAnchor(editor)
   let currentAnchorHint: RectBox | null = opts.anchorBounds ?? null
-  let continuationFrame: TLFrameShape | null = null
   const viewportFocusRect: RectBox | null = opts.viewportFocusRect ?? null
   const turnObstacles: RectBox[] = opts.anchorBounds
     ? [{ ...opts.anchorBounds }]
@@ -613,21 +677,18 @@ export async function executeDrawActions(
       const anchorSlot = await findSmartPaperAnchor(
         editor,
         currentAnchorHint,
-        continuationFrame ? null : viewportFocusRect,
+        viewportFocusRect,
         est.w,
         est.h,
-        turnObstacles,
-        paperStyle,
-        opts.onEnsurePaperPages
+        turnObstacles
       )
+      if (!anchorSlot) {
+        const md = formatOverflowActionAsMarkdown(action)
+        if (md) overflowMarkdownBlocks.push(md)
+        continue
+      }
       blockCursor = { x: anchorSlot.x, y: anchorSlot.y }
       actionTargetFrame = anchorSlot.frame
-      if (
-        anchorSlot.frame &&
-        !frameHasImportedBackground(editor, anchorSlot.frame.id)
-      ) {
-        continuationFrame = anchorSlot.frame
-      }
     }
 
     const finalizePaperAction = () => {
@@ -740,7 +801,7 @@ export async function executeDrawActions(
 
         let boxX = targetBounds.x + targetBounds.w + gap
         let boxY = targetBounds.y
-        let drawConnectingArrow = true
+        const drawConnectingArrow = true
 
         if (isPaperMode) {
           actionTargetFrame =
@@ -805,18 +866,15 @@ export async function executeDrawActions(
               const blankSlot = await findSmartPaperAnchor(
                 editor,
                 currentAnchorHint || targetBounds,
-                continuationFrame ? null : viewportFocusRect,
+                viewportFocusRect,
                 boxW,
                 boxH,
-                turnObstacles,
-                paperStyle,
-                opts.onEnsurePaperPages
+                turnObstacles
               )
-              if (
-                blankSlot.frame &&
-                blankSlot.frame.id !== actionTargetFrame.id
-              ) {
-                drawConnectingArrow = false
+              if (!blankSlot) {
+                const md = formatOverflowActionAsMarkdown(action)
+                if (md) overflowMarkdownBlocks.push(md)
+                continue
               }
               actionTargetFrame = blankSlot.frame || actionTargetFrame
               picked = { x: blankSlot.x, y: blankSlot.y }
@@ -2472,5 +2530,11 @@ export async function executeDrawActions(
     }
   }
 
-  return { createdIds, drawnActionsCount }
+  return {
+    createdIds,
+    drawnActionsCount,
+    ...(overflowMarkdownBlocks.length > 0
+      ? { overflowSummary: overflowMarkdownBlocks.join('\n\n') }
+      : {}),
+  }
 }

@@ -205,7 +205,7 @@ function applySuperscriptsAndSubscripts(
   // Python exponentiation syntax -> ^
   s = s.replace(/\*\*/g, '^')
 
-  // Convert braced, parenthesized, signed/multi-digit, and single-char superscripts
+  // Convert braced, parenthesized, signed/multi-digit (including ion charges like Ca^2+), and single-char superscripts
   s = s.replace(/\^\{([^{}]+)\}/g, (_m, inner: string) => {
     const trimmed = inner.trim()
     const mapped = mapScriptChars(trimmed, SUPERSCRIPTS)
@@ -216,15 +216,19 @@ function applySuperscriptsAndSubscripts(
     const mapped = mapScriptChars(trimmed, SUPERSCRIPTS)
     return mapped ?? full
   })
-  s = s.replace(/\^([+-]?\d+)/g, (full, digits: string) => {
-    const mapped = mapScriptChars(digits, SUPERSCRIPTS)
-    return mapped ?? full
-  })
-  s = s.replace(/\^([+-])(?![A-Za-z0-9])/g, (_m, sign: string) => {
+  s = s.replace(
+    /\^([+-]?\d+(?:[+-](?![A-Za-z0-9(\u0370-\u03FF]))?)/g,
+    (full, digits: string) => {
+      const mapped = mapScriptChars(digits, SUPERSCRIPTS)
+      return mapped ?? full
+    }
+  )
+  s = s.replace(/\^([+-])(?![A-Za-z0-9(\u0370-\u03FF])/g, (_m, sign: string) => {
     return SUPERSCRIPTS[sign] ?? `^${sign}`
   })
-  s = s.replace(/\^([a-z])(?![A-Za-z])/g, (_m, ch: string) => {
-    return SUPERSCRIPTS[ch] ?? `^${ch}`
+  s = s.replace(/\^([+-]?[A-Za-z])(?![A-Za-z0-9_])/g, (full, ch: string) => {
+    const mapped = mapScriptChars(ch, SUPERSCRIPTS)
+    return mapped ?? full
   })
 
   // Convert braced & numeric subscripts (e.g. v_0, x_12, C_6H_12O_6)
@@ -243,9 +247,10 @@ function applySuperscriptsAndSubscripts(
 
   if (options?.singleLetterSubscripts !== false) {
     s = s.replace(
-      /([A-Za-z0-9)\u0370-\u03FF])_([aehijklmnoprstuvx])(?![A-Za-z0-9_])/g,
-      (_m, pre: string, ch: string) => {
-        return `${pre}${SUBSCRIPTS[ch] ?? `_${ch}`}`
+      /(?<![A-Za-z_])(KE|PE|TE|EMF|log|ln|[A-Za-z0-9)\u0370-\u03FF])_([aehijklmnoprstuvx0-9]{1,6})(?![A-Za-z0-9_])/g,
+      (full, pre: string, sub: string) => {
+        const mapped = mapScriptChars(sub, SUBSCRIPTS)
+        return mapped ? `${pre}${mapped}` : full
       }
     )
   }
@@ -455,14 +460,8 @@ const LATEX_COMMAND_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\\[,;:!]/g, ' '],
 ]
 
-export function cleanCanvasMath(input: string): string {
-  if (!input) return ''
-
+function convertLatexCommandsToUnicode(input: string): string {
   let s = input
-    .replace(/\$\$/g, '')
-    .replace(/\$/g, '')
-    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
-    .replace(/\\([%&_$#])/g, '$1')
 
   // Blackboard bold sets (\mathbb{R} -> ℝ, etc.)
   const blackboard: Record<string, string> = {
@@ -542,13 +541,17 @@ export function cleanCanvasMath(input: string): string {
     s = s.replace(pattern, rep)
   }
 
-  // Safe plain-text symbols that do not collide with English words
-  s = s
+  return s
+}
+
+function applyMathWordSymbols(input: string): string {
+  let s = input
     .replace(/\btheta\b/gi, 'θ')
     .replace(/\binfty\b/g, '∞')
     .replace(/\bpi\b/g, 'π')
     .replace(/(\d+(?:\.\d+)?)\s*deg\b/gi, '$1°')
     .replace(/\bDelta\s*([A-Za-z])\b/g, 'Δ$1')
+    .replace(/\bSigma\s+([A-Za-z])\b/g, 'Σ$1')
 
   // Math-context Greek words (e.g. sin(alpha), alpha + beta, F_s = mu * N, alpha = 30)
   const greekPattern = Object.keys(MATH_GREEK_NAMES).join('|')
@@ -575,6 +578,21 @@ export function cleanCanvasMath(input: string): string {
     /(?<=[=±(\[,]|->|→|−|-)\s*\binfinity\b|\binfinity\b(?=\s*[),\]]|\s*(?:->|→))/gi,
     '∞'
   )
+
+  return s
+}
+
+export function cleanCanvasMath(input: string): string {
+  if (!input) return ''
+
+  let s = input
+    .replace(/\$\$/g, '')
+    .replace(/\$/g, '')
+    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
+    .replace(/\\([%&_$#])/g, '$1')
+
+  s = convertLatexCommandsToUnicode(s)
+  s = applyMathWordSymbols(s)
 
   // Superscripts & subscripts before radical formatting so sqrt(x^2 + y_1) becomes √(x² + y₁)
   s = applySuperscriptsAndSubscripts(s, { singleLetterSubscripts: true })
@@ -604,24 +622,108 @@ export function cleanCanvasMath(input: string): string {
 
 /**
  * Lightweight symbol formatter for non-LaTeX prose segments in chat/checkpoints.
- * Never strips or alters Markdown emphasis (*, **, _) or LaTeX ($...$).
+ * Preserves URLs, Markdown emphasis (*, **, _), and ^/_ tokens for HTML sub/sup rendering.
  */
 export function formatProseMathSymbols(input: string): string {
   if (!input) return ''
-  let s = input
-  s = s
-    .replace(/\btheta\b/gi, 'θ')
-    .replace(/\binfty\b/g, '∞')
-    .replace(/(\d+(?:\.\d+)?)\s*deg\b/gi, '$1°')
-  // Convert only explicit ^ superscripts (avoid bare _ to preserve snake_case identifiers)
-  s = s.replace(/\^([+-]?\d+)/g, (full, digits: string) => {
-    const mapped = mapScriptChars(digits, SUPERSCRIPTS)
-    return mapped ?? full
-  })
-  s = s.replace(/\^([+-])(?![A-Za-z0-9])/g, (_m, sign: string) => {
-    return SUPERSCRIPTS[sign] ?? `^${sign}`
-  })
-  s = formatRadicalCalls(s)
-  s = applyAsciiOperatorsAndArrows(s)
-  return s
+  const urlChunks = input.split(/(https?:\/\/\S+)/g)
+  return urlChunks
+    .map((chunk) => {
+      if (!chunk || /^https?:\/\//i.test(chunk)) return chunk
+      let s = chunk
+      if (s.includes('\\')) {
+        s = convertLatexCommandsToUnicode(s)
+      }
+      s = applyMathWordSymbols(s)
+      s = s.replace(/\*\*/g, '^')
+      s = formatRadicalCalls(s)
+      s = applyAsciiOperatorsAndArrows(s)
+      s = s.replace(/(\d)\s*\*\s*(?=\d)/g, '$1 × ')
+      return s
+    })
+    .join('')
+}
+
+export type ProseMathSegment =
+  | { type: 'text'; value: string }
+  | { type: 'script'; base: string; sub?: string; sup?: string }
+
+const SUP_PART_SRC =
+  '(?:\\{([^{}]{1,20})\\}|\\(([^()]{1,20})\\)|([+-]?\\d+(?:[+-](?![A-Za-z0-9(\\u0370-\\u03FF]))?|[+-]?[A-Za-z](?![A-Za-z0-9_])|[+-](?![A-Za-z0-9(\\u0370-\\u03FF])))'
+
+/**
+ * Tokenizes plain-text prose into text runs and native sub/sup tokens (e.g., F_net, v_0^2, 10^-3).
+ */
+export function parseProseMathSegments(input: string): ProseMathSegment[] {
+  const formatted = formatProseMathSymbols(input)
+  if (!formatted) return []
+
+  const tokenRegex = new RegExp(
+    [
+      '(https?:\\/\\/\\S+)',
+      `([A-Za-z0-9)\\]\\u0370-\\u03FF])_\\{([^{}]{1,20})\\}(?:\\^${SUP_PART_SRC})?`,
+      `([A-Za-z)\\]\\u0370-\\u03FF])_(\\d+)(?:\\^${SUP_PART_SRC})?`,
+      `(?<![A-Za-z_])(KE|PE|TE|EMF|log|ln|[A-Za-z\\u0370-\\u03FF])_([A-Za-z0-9]{1,6})(?![A-Za-z0-9_])(?:\\^${SUP_PART_SRC})?`,
+      `([A-Za-z0-9)\\]\\u0370-\\u03FF])\\^${SUP_PART_SRC}`,
+    ].join('|'),
+    'g'
+  )
+
+  const segments: ProseMathSegment[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = tokenRegex.exec(formatted)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ type: 'text', value: formatted.slice(lastIndex, match.index) })
+    }
+
+    if (match[1]) {
+      // URL — preserve verbatim
+      segments.push({ type: 'text', value: match[1] })
+    } else if (match[2] && match[3]) {
+      // Braced subscript + optional superscript
+      const sup = match[4] || match[5] || match[6]
+      segments.push({
+        type: 'script',
+        base: match[2],
+        sub: match[3],
+        ...(sup ? { sup } : {}),
+      })
+    } else if (match[7] && match[8]) {
+      // Numeric subscript + optional superscript
+      const sup = match[9] || match[10] || match[11]
+      segments.push({
+        type: 'script',
+        base: match[7],
+        sub: match[8],
+        ...(sup ? { sup } : {}),
+      })
+    } else if (match[12] && match[13]) {
+      // Identifier/symbol subscript + optional superscript
+      const sup = match[14] || match[15] || match[16]
+      segments.push({
+        type: 'script',
+        base: match[12],
+        sub: match[13],
+        ...(sup ? { sup } : {}),
+      })
+    } else if (match[17]) {
+      // Standalone superscript
+      const sup = match[18] || match[19] || match[20]
+      segments.push({
+        type: 'script',
+        base: match[17],
+        ...(sup ? { sup } : {}),
+      })
+    }
+
+    lastIndex = tokenRegex.lastIndex
+  }
+
+  if (lastIndex < formatted.length) {
+    segments.push({ type: 'text', value: formatted.slice(lastIndex) })
+  }
+
+  return segments
 }

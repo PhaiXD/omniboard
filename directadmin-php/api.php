@@ -744,7 +744,7 @@ AUTO_PROMPT;
 CHAT-FIRST TEACHING RULE (DENSE PAPER / NO BLANK SPACE — CRITICAL):
 - The student is currently studying on a dense worksheet / PDF page that does NOT have enough clear blank space to place whiteboard cards or boxes without covering their questions.
 - **Teach and explain primarily in the `reply` (Tutor Chat) using clear Markdown and KaTeX math** (use `$...$` inline, `$$...$$` for display equations, numbered steps, and concise hints or the full solution matching the student's intent).
-- **Return `"actions": []` by default** so nothing covers the student's printed questions and no extra pages are forced onto their paper.
+- **Return `"actions": []` by default** so nothing covers the student's printed questions — explain directly in chat whenever there is not enough blank space.
 - **ONLY** include a canvas action (`geometry_diagram`, `plot_graph`, or `interactive_widget`) if the student **explicitly asks** you to draw, graph, or simulate something on the board.
 CHAT_FIRST_RULE
         : <<<'BOARD_FIRST_RULE'
@@ -792,7 +792,7 @@ HEADER_PROMPT;
 CRITICAL FORMATTING RULE FOR THE WHITEBOARD:
 - NEVER put LaTeX markup (`$...$`, `$$`, `\frac`, `\sin`, `\theta`, `\text{}`) or programming/ASCII operators (`sqrt()`, `cbrt()`, `abs()`, `**`, `deg`, `*`, `<=`, `>=`, `!=`, `v_0`) inside ANY `actions` field (`title`, `steps`, `lines`, `nodes`, `text`, or diagram labels). The whiteboard renders plain text, NOT LaTeX!
 - Inside `actions`, ALWAYS write clean Unicode math symbols like `sin(θ) = Opposite / Hypotenuse`, `a² + b² = c²`, `c = √(a² + b²)`, `∛27 = 3`, `|x − 3|`, `s = v₀ · t + 0.5 · a · t²`, `90°`, `Δy / Δx`, `±`, `≤`, `≥`, `≠`, `≈`, `∞`, `·`, `×`, `÷`, `→`, `⇒`, `⇔`.
-- Only use LaTeX (`$...$` / `$$...$$`) inside the chat `reply`.
+- Use LaTeX (`$...$` / `$$...$$`) for math/physics variables, subscripts, superscripts, and formulas inside `reply` AND `checkpoint` (`question`, `options`, `feedback`) — e.g., `$F_{\text{net}}$`, `$v_0$`, `$m/s^2$`, instead of raw `F_net`.
 
 ALLOWED ACTION OBJECTS (use ONLY these 9 shapes):
 1. geometry_diagram (USE THIS for trigonometry, triangles, circles, geometry, and physics vectors!):

@@ -1,6 +1,6 @@
 import katex from 'katex'
 import { Fragment } from 'react'
-import { formatProseMathSymbols } from '../lib/mathSymbols'
+import { parseProseMathSegments } from '../lib/mathSymbols'
 
 function normalizeLatexDelimiters(text: string): string {
   return text
@@ -20,10 +20,38 @@ function renderLatex(tex: string, displayMode: boolean): string {
   }
 }
 
+function formatScriptText(text: string): string {
+  return text.replace(/-/g, '−')
+}
+
+function renderFormattedProse(text: string, keyPrefix: string) {
+  const segments = parseProseMathSegments(text)
+  return segments.map((seg, i) => {
+    if (seg.type === 'text') {
+      return <Fragment key={`${keyPrefix}-${i}`}>{seg.value}</Fragment>
+    }
+    return (
+      <Fragment key={`${keyPrefix}-${i}`}>
+        {seg.base}
+        {seg.sub && (
+          <sub className="relative top-[0.22em] text-[0.72em] leading-none align-baseline">
+            {formatScriptText(seg.sub)}
+          </sub>
+        )}
+        {seg.sup && (
+          <sup className="relative -top-[0.35em] text-[0.72em] leading-none align-baseline">
+            {formatScriptText(seg.sup)}
+          </sup>
+        )}
+      </Fragment>
+    )
+  })
+}
+
 function renderInlineSegments(text: string, depth = 0) {
-  // Split on inline $...$, **bold**, `code`, and single-asterisk *italic*
+  // Split on inline $...$, **bold**, `code`, and single-asterisk *italic* (without grabbing 2*x + 3*y)
   const tokenRegex =
-    /(\$[^$\n]+?\$|\*\*[^*\n]+?\*\*|`[^`\n]+?`|\*[^\s*](?:[^*\n]*[^\s*])?\*)/g
+    /(\$[^$\n]+?\$|\*\*[^*\n]+?\*\*|`[^`\n]+?`|(?<![A-Za-z0-9])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![A-Za-z0-9]))/g
   const parts = text.split(tokenRegex)
 
   return parts.map((part, idx) => {
@@ -41,7 +69,9 @@ function renderInlineSegments(text: string, depth = 0) {
       const inner = part.slice(2, -2)
       return (
         <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
-          {depth < 2 ? renderInlineSegments(inner, depth + 1) : formatProseMathSymbols(inner)}
+          {depth < 2
+            ? renderInlineSegments(inner, depth + 1)
+            : renderFormattedProse(inner, `b${depth}-${idx}`)}
         </strong>
       )
     }
@@ -64,11 +94,13 @@ function renderInlineSegments(text: string, depth = 0) {
       const inner = part.slice(1, -1)
       return (
         <em key={idx} className="italic">
-          {depth < 2 ? renderInlineSegments(inner, depth + 1) : formatProseMathSymbols(inner)}
+          {depth < 2
+            ? renderInlineSegments(inner, depth + 1)
+            : renderFormattedProse(inner, `i${depth}-${idx}`)}
         </em>
       )
     }
-    return <Fragment key={idx}>{formatProseMathSymbols(part)}</Fragment>
+    return <Fragment key={idx}>{renderFormattedProse(part, `p${depth}-${idx}`)}</Fragment>
   })
 }
 

@@ -1003,26 +1003,30 @@ export default function App() {
         })
 
         const turnId = safeUUID()
-        const { createdIds, drawnActionsCount } = await executeDrawActions(
-          editor,
-          response.actions || [],
-          turnId,
-          {
+        const { createdIds, drawnActionsCount, overflowSummary } =
+          await executeDrawActions(editor, response.actions || [], turnId, {
             anchorBounds,
             viewportFocusRect,
             paperStyle: activeDoc.paperStyle || 'ruled',
             onEnsurePaperPages: handleEnsurePaperPageCount,
-          }
-        )
+          })
 
         if (createdIds.length > 0) {
           setLastAIShapeIds(createdIds)
         }
 
+        const overflowIntro =
+          drawnActionsCount > 0
+            ? '*(This page ran out of blank space for the remaining steps, so I continued here in chat:)*'
+            : '*(Not enough blank space on this page to draw without covering your work, so here is the explanation in chat:)*'
+        const finalReplyText = overflowSummary
+          ? `${response.reply.trim()}\n\n${overflowIntro}\n\n${overflowSummary}`
+          : response.reply
+
         const aiMsg: ChatMessage = {
           id: turnId,
           role: 'assistant',
-          text: response.reply,
+          text: finalReplyText,
           subject: response.subject,
           actionsCount: drawnActionsCount,
           createdShapeIds: createdIds,
@@ -1152,23 +1156,27 @@ export default function App() {
 
         const response = scenario.buildResponse(editor)
         const turnId = safeUUID()
-        const { createdIds, drawnActionsCount } = await executeDrawActions(
-          editor,
-          response.actions,
-          turnId,
-          {
+        const { createdIds, drawnActionsCount, overflowSummary } =
+          await executeDrawActions(editor, response.actions, turnId, {
             paperStyle: activeDoc.paperStyle || 'ruled',
             onEnsurePaperPages: handleEnsurePaperPageCount,
-          }
-        )
+          })
         if (createdIds.length > 0) {
           setLastAIShapeIds(createdIds)
         }
 
+        const overflowIntro =
+          drawnActionsCount > 0
+            ? '*(This page ran out of blank space for the remaining steps, so I continued here in chat:)*'
+            : '*(Not enough blank space on this page to draw without covering your work, so here is the explanation in chat:)*'
+        const finalReplyText = overflowSummary
+          ? `${response.reply.trim()}\n\n${overflowIntro}\n\n${overflowSummary}`
+          : response.reply
+
         appendMessageToChat(resolvedChatId, {
           id: turnId,
           role: 'assistant',
-          text: response.reply,
+          text: finalReplyText,
           subject: response.subject,
           actionsCount: drawnActionsCount,
           createdShapeIds: createdIds,
